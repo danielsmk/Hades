@@ -1,0 +1,22 @@
+# Date runtime + indexuri derivate: nu intră în repo
+data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+devices.json
+pairing-code.txt
+data.bak*/
+backup*/
+*.bak*
+src.bak*/
+test.bak*/
+*.jsonl
+node_modules/
+.env
+.env.*
+*token*
+*.key
+*.pem
+*.tgz
+*.zip

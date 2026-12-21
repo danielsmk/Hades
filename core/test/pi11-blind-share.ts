@@ -1,0 +1,16 @@
+import { buildBlindReviewInput, blindInputDigest } from "../src/blind-review.ts";
+import { primeste, stareInitiala } from "../src/share-intake.ts";
+let p=0,f=0; const ck=(n:string,c:boolean)=>{c?p++:f++;console.log(c?" ok":" FAIL",n)};
+const base=buildBlindReviewInput({tool:"file_edit",paths:["src/x.ts"],diff:"d",tests:[{name:"suite",exit_code:0,log_tail:"ok"}],effect_digest:"abc",model:"m"});
+const extra={...base,tests:[{name:"suite",exit_code:0,log_tail:"ok",author:"x"} as never]};
+ck("1 digest ignora campuri extra in tests",blindInputDigest(extra)===blindInputDigest(base));
+const lung={...base,tests:[{name:"suite",exit_code:0,log_tail:"a".repeat(3000)}]};
+const taiat=buildBlindReviewInput({tool:"file_edit",paths:["src/x.ts"],diff:"d",tests:[{name:"suite",exit_code:0,log_tail:"a".repeat(3000)}],effect_digest:"abc",model:"m"});
+ck("1 digest canonicalizeaza log_tail la plafon",blindInputDigest(lung)===blindInputDigest(taiat));
+const jwt=primeste(stareInitiala(),{pachetSursa:"com.whatsapp",text:"uite eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.signaturepart"},1000);
+ck("3 share JWT refuzat nestocat",!jwt.acceptat&&jwt.card===null&&jwt.stare.carduri.length===0);
+const iban=primeste(stareInitiala(),{pachetSursa:"com.whatsapp",text:"cont RO49AAAA1B31007593840000 te rog"},1000);
+ck("3 share IBAN refuzat",!iban.acceptat);
+const ok=primeste(stareInitiala(),{pachetSursa:"com.whatsapp",text:"ne vedem maine la cafea"},1000);
+ck("3 share normal acceptat",ok.acceptat);
+console.log(`pi11-blind-share ${p}/${p+f}`); if(f)process.exit(1);

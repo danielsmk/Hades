@@ -1,0 +1,386 @@
+{
+  "schema_version": 1,
+  "execution_class": "pre_implementation_structural_contract_only",
+  "runtime_implementation_tested": false,
+  "review_findings": [
+    "service_worker_all_requests",
+    "exact_user_consent_boundary",
+    "process_wide_cookie_setting_lifecycle_isolation",
+    "native_activity_click_consent"
+  ],
+  "required_case_ids": {
+    "service_worker": [
+      "SW-01",
+      "SW-02",
+      "SW-03",
+      "SW-04",
+      "SW-05",
+      "SW-06",
+      "SW-07",
+      "SW-08",
+      "SW-09"
+    ],
+    "consent": [
+      "CONS-01",
+      "CONS-02",
+      "CONS-03",
+      "CONS-04",
+      "CONS-05",
+      "CONS-06",
+      "CONS-07",
+      "CONS-08",
+      "CONS-09",
+      "CONS-10",
+      "CONS-11",
+      "CONS-12",
+      "CONS-13",
+      "CONS-14",
+      "CONS-15",
+      "CONS-16"
+    ],
+    "cookie_lease": [
+      "COOKIE-01",
+      "COOKIE-02",
+      "COOKIE-03",
+      "COOKIE-04",
+      "COOKIE-05",
+      "COOKIE-06",
+      "COOKIE-07"
+    ]
+  },
+  "cases": [
+    {
+      "id": "SW-01",
+      "group": "service_worker",
+      "polarity": "positive",
+      "scenario": "API 28+ startup applies the Browser data-directory suffix and installs the fail-closed ServiceWorkerClient before any WebView is constructed.",
+      "stimulus": "Record the startup events for a fresh :browser process and attempt the first Browser WebView creation.",
+      "expected": "The suffix and ServiceWorkerClient are installed before first WebView creation; otherwise Browser startup fails closed.",
+      "oracle": "An ordered startup trace proves suffix < worker-client-install < first-WebView; no page load precedes these events.",
+      "spec_ref": "BROWSER_CONTRACT.md#1-service-worker-și-toate-cererile-de-rețea"
+    },
+    {
+      "id": "SW-02",
+      "group": "service_worker",
+      "polarity": "positive",
+      "scenario": "A representable Service Worker GET to a public HTTPS origin goes through the shared policy and custom transport.",
+      "stimulus": "Inject one worker GET request for a public hostname whose DNS answers are all public and whose response is 200.",
+      "expected": "Allow only after policy validation and return the fetched response through the Browser callback.",
+      "oracle": "The same policy and transport identifiers are observed; exactly one request is fetched and no WebView fallback occurs.",
+      "spec_ref": "BROWSER_CONTRACT.md#1-service-worker-și-toate-cererile-de-rețea"
+    },
+    {
+      "id": "SW-03",
+      "group": "service_worker",
+      "polarity": "positive",
+      "scenario": "Top-level navigation, subresource, Service Worker request, and each redirect hop use one request gate.",
+      "stimulus": "Submit one fixture request of each of the four classes, including a two-hop redirect chain.",
+      "expected": "Every network-bearing URL is checked by the same policy and fetched only by the same custom transport.",
+      "oracle": "The trace contains a policy decision and transport decision for every class and redirect hop, with no direct WebView network load.",
+      "spec_ref": "BROWSER_CONTRACT.md#1-service-worker-și-toate-cererile-de-rețea"
+    },
+    {
+      "id": "SW-04",
+      "group": "service_worker",
+      "polarity": "negative",
+      "scenario": "A Service Worker POST cannot use the allowed GET/HEAD transport.",
+      "stimulus": "Inject a worker POST to an otherwise valid public HTTPS URL.",
+      "expected": "Return an explicit fail-closed blocked response; do not fetch, return null, or fall back to WebView.",
+      "oracle": "Network fetch count is zero, callback result is a non-null block, and no unfiltered request is recorded.",
+      "spec_ref": "BROWSER_CONTRACT.md#1-service-worker-și-toate-cererile-de-rețea"
+    },
+    {
+      "id": "SW-05",
+      "group": "service_worker",
+      "polarity": "negative",
+      "scenario": "An unrepresentable or unsupported worker request fails closed instead of escaping through a null callback result.",
+      "stimulus": "Inject a Service Worker request with a method or request shape the custom transport cannot safely handle.",
+      "expected": "Explicitly block the request with no transport call and no WebView fallback.",
+      "oracle": "Callback result is a non-null blocked response and both transport and platform-network fallback counts are zero.",
+      "spec_ref": "BROWSER_CONTRACT.md#1-service-worker-și-toate-cererile-de-rețea"
+    },
+    {
+      "id": "SW-06",
+      "group": "service_worker",
+      "polarity": "positive",
+      "scenario": "A public redirect target is validated and fetched manually at each hop.",
+      "stimulus": "Return a 302 to another public HTTPS hostname, then a 200 response, with all DNS answers public.",
+      "expected": "Validate both URLs and DNS results, fetch the second hop manually, and return the final response rather than a redirect.",
+      "oracle": "The trace shows policy checks before both fetches and the WebView-facing response is 200, not 3xx.",
+      "spec_ref": "BROWSER_CONTRACT.md#1-service-worker-și-toate-cererile-de-rețea"
+    },
+    {
+      "id": "SW-07",
+      "group": "service_worker",
+      "polarity": "negative",
+      "scenario": "A redirect to HTTP, a private/reserved DNS answer, an IP literal, or a non-default port is blocked.",
+      "stimulus": "Individually vary a redirect Location across each forbidden target class.",
+      "expected": "Reject the target before connecting to it and do not return the original 3xx to WebView.",
+      "oracle": "No fetch is made to any forbidden target; final callback is an explicit block, never a 3xx or null.",
+      "spec_ref": "BROWSER_CONTRACT.md#1-service-worker-și-toate-cererile-de-rețea"
+    },
+    {
+      "id": "SW-08",
+      "group": "service_worker",
+      "polarity": "negative",
+      "scenario": "Redirect loops and chains beyond the configured finite hop bound fail closed.",
+      "stimulus": "Inject a loop and a chain with one hop more than the configured maximum.",
+      "expected": "Stop at the bound and block without delegating redirect handling to WebView.",
+      "oracle": "Fetch count never exceeds the configured bound; result is an explicit block and no 3xx is exposed to WebView.",
+      "spec_ref": "BROWSER_CONTRACT.md#1-service-worker-și-toate-cererile-de-rețea"
+    },
+    {
+      "id": "SW-09",
+      "group": "service_worker",
+      "polarity": "negative",
+      "scenario": "API 26 and API 27 each fail closed for the dedicated Browser WebView path.",
+      "stimulus": "Launch the Browser entry point in two separate runs, with runtime API level set to 26 and then 27.",
+      "expected": "For both API 26 and API 27, show the unavailable state and create no WebView in the second process.",
+      "oracle": "The API 26 run and API 27 run each report unavailable and each has WebView construction count zero.",
+      "spec_ref": "BROWSER_CONTRACT.md#1-service-worker-și-toate-cererile-de-rețea"
+    },
+    {
+      "id": "CONS-01",
+      "group": "consent",
+      "polarity": "positive",
+      "scenario": "One explicit native BrowserActivity button tap on the control labelled exactly “Capturează pagina o dată” outside WebView authorizes one capture and one POST for the visible current URL.",
+      "stimulus": "Show the current URL in native Browser chrome; invoke the direct OnClickListener with the exact retained consentButton View while the same main-frame URL, resumed/focused Activity, attached button, stable navigation epoch and window hold.",
+      "expected": "Accept only when clickedView == consentButton and its actual ViewParent ancestry stays outside WebView; consume one token bound to that URL, navigation epoch and window for exactly one capture and one POST.",
+      "oracle": "The direct listener receives the same retained native View object; ViewParent ancestry proves chrome-container to Activity root without WebView; capture count=1 and POST count=1, both attributable to that token and URL.",
+      "spec_ref": "BROWSER_CONTRACT.md#2-consimțământ-exact-și-identitate-nativă-pentru-handoff"
+    },
+    {
+      "id": "CONS-02",
+      "group": "consent",
+      "polarity": "positive",
+      "scenario": "Duplicate native listener callbacks for the same physical disclosure press are idempotent; a later distinct user press is a new consent event.",
+      "stimulus": "Deliver the same native button click event twice to the direct listener, then release and perform a second distinct user press.",
+      "expected": "The first press yields at most one capture; only the second explicit native press can authorize one additional capture.",
+      "oracle": "Two distinct press tokens produce exactly two captures maximum; duplicate callback delivery for either token does not increase its count.",
+      "spec_ref": "BROWSER_CONTRACT.md#2-consimțământ-exact-și-identitate-nativă-pentru-handoff"
+    },
+    {
+      "id": "CONS-03",
+      "group": "consent",
+      "polarity": "negative",
+      "scenario": "Opening Browser or loading a page without an explicit disclosure press cannot capture or post.",
+      "stimulus": "Launch Browser and load a page without tapping the consent control.",
+      "expected": "No consent token, capture, or POST is created.",
+      "oracle": "Capture count and POST count both remain zero.",
+      "spec_ref": "BROWSER_CONTRACT.md#2-consimțământ-exact-și-identitate-nativă-pentru-handoff"
+    },
+    {
+      "id": "CONS-04",
+      "group": "consent",
+      "polarity": "negative",
+      "scenario": "Timer, page event, virtual-node action, background service, or retry cannot originate consent; only an ACTION_CLICK that reaches the retained native button listener can consent.",
+      "stimulus": "With no active one-shot token, deliver each listed non-native event, including ACTION_CLICK on a page-created virtual node with the consent label and while BrowserActivity is backgrounded; do not invoke the native button listener.",
+      "expected": "All timer-, event-, WebView-, virtual-node- and background-originated capture/post paths are rejected; the separate native-button ACTION_CLICK route is covered by CONS-13.",
+      "oracle": "Native listener, token, capture and POST counters remain zero for every injected non-native event; no retry is queued and no page node can invoke the retained native control.",
+      "spec_ref": "BROWSER_CONTRACT.md#2-consimțământ-exact-și-identitate-nativă-pentru-handoff"
+    },
+    {
+      "id": "CONS-05",
+      "group": "consent",
+      "polarity": "positive",
+      "scenario": "A genuine consent event originates only in the retained BrowserActivity button OnClickListener, and that exact native View ancestry is outside WebView.",
+      "stimulus": "Place exactly one native consent Button in the Browser chrome container, outside and as a sibling of the WebView; retain its View reference and deliver the actual listener event with that exact View before capture and POST.",
+      "expected": "Proceed only when the callback View is the retained native Button identity (`clickedView == consentButton`) and its actual ViewParent path reaches the BrowserActivity content/decor root without entering WebView; accessibility fields are not source proof.",
+      "oracle": "Object identity (`clickedView == consentButton`) and the live ViewParent chain prove native chrome-to-Activity ancestry outside WebView at both checks. AccessibilityNodeInfo-to-View mapping is not used. Missing or unverifiable proof fails closed.",
+      "spec_ref": "BROWSER_CONTRACT.md#2-consimțământ-exact-și-identitate-nativă-pentru-handoff",
+      "native_click_oracle": "Require the direct listener callback View to equal the retained consentButton object (`clickedView == consentButton`), then inspect that exact live View actual ViewParent chain to the BrowserActivity content/decor root outside WebView. AccessibilityNodeInfo-to-View mapping is not used. If the callback identity, attachment or ancestry cannot be proven, fail closed with no capture or POST."
+    },
+    {
+      "id": "CONS-06",
+      "group": "consent",
+      "polarity": "negative",
+      "scenario": "A page-created WebView virtual descendant that imitates the native button cannot invoke the BrowserActivity button listener or create consent, even when sent ACTION_CLICK.",
+      "stimulus": "Create a virtual page node under WebView with host packageName and the same windowId; match the native button viewIdResourceName if surfaced, className/role, text and contentDescription, bounds, clickable/focusable flags and supported accessibility actions; dispatch ACTION_CLICK to that virtual node.",
+      "expected": "Reject the virtual descendant action even when all provider-exposed fields match; only the direct listener on the retained native button can issue consent, so do not create a token, capture or POST.",
+      "oracle": "The page action never invokes the native button listener: native_click_count=0, token=0, capture=0 and POST=0.",
+      "spec_ref": "BROWSER_CONTRACT.md#2-consimțământ-exact-și-identitate-nativă-pentru-handoff",
+      "webview_mimicked_properties": [
+        "packageName equal to the host application package",
+        "windowId equal to the BrowserActivity window",
+        "viewIdResourceName equal to the native button if the provider surfaces that property",
+        "className or role equal to the native button",
+        "text and contentDescription equal to the button label",
+        "bounds equal to the native button bounds where provider geometry permits",
+        "clickable and focusable flags equal to the button",
+        "supported accessibility actions matching the button"
+      ],
+      "native_click_oracle": "Reject because the ACTION_CLICK source remains a WebView virtual descendant and cannot invoke the retained BrowserActivity button OnClickListener; matching AccessibilityNodeInfo fields never substitute for that native listener event."
+    },
+    {
+      "id": "CONS-07",
+      "group": "consent",
+      "polarity": "negative",
+      "scenario": "Wrong Activity or window, a missing/detached/replaced consent button, or invalid native ancestry fails closed.",
+      "stimulus": "Run separate cases for wrong Activity/window identity, missing button, detached button, replacement with a different View instance, and an ancestry path that enters WebView immediately before capture.",
+      "expected": "Do not capture or post when any Activity, window, retained-button identity, attachment or ancestry precondition fails.",
+      "oracle": "Each variant produces zero capture and zero POST; the reason identifies the failed Activity, window or native-button check.",
+      "spec_ref": "BROWSER_CONTRACT.md#2-consimțământ-exact-și-identitate-nativă-pentru-handoff"
+    },
+    {
+      "id": "CONS-08",
+      "group": "consent",
+      "polarity": "negative",
+      "scenario": "Focus, resumed state, retained button identity/attachment, window identity or navigation epoch changes after capture but before POST.",
+      "stimulus": "Pass pre-capture checks and create a capture, then mutate one Activity/focus/window/button condition or start a new main-frame navigation before the post check.",
+      "expected": "Suppress POST, consume/revoke the one-shot token, and do not retry automatically.",
+      "oracle": "Capture count is one; POST count remains zero; token reuse is rejected.",
+      "spec_ref": "BROWSER_CONTRACT.md#2-consimțământ-exact-și-identitate-nativă-pentru-handoff"
+    },
+    {
+      "id": "CONS-09",
+      "group": "consent",
+      "polarity": "negative",
+      "scenario": "BrowserActivity is not resumed/focused or the retained button/window/navigation state changes before capture.",
+      "stimulus": "Tap consent, then background the Activity, change focus/window, detach or replace the button, or start navigation before the pre-capture check.",
+      "expected": "Revoke the consent token; do not capture or post. Returning to a stable foreground page does not restore consent.",
+      "oracle": "Capture count and POST count are zero and a fresh explicit native tap is required after returning to a stable page/window.",
+      "spec_ref": "BROWSER_CONTRACT.md#2-consimțământ-exact-și-identitate-nativă-pentru-handoff"
+    },
+    {
+      "id": "CONS-10",
+      "group": "consent",
+      "polarity": "positive",
+      "scenario": "Address-bar content is removed by stable resource ID before accessibility data is serialized.",
+      "stimulus": "Build a native accessibility tree containing a secret canary only in the address-bar node identified by the configured stable resource ID.",
+      "expected": "Remove that node/value before serialization while retaining unrelated page text and password masking.",
+      "oracle": "Serialized payload contains no address canary; the address node is absent and unrelated fixture text remains.",
+      "spec_ref": "BROWSER_CONTRACT.md#2-consimțământ-exact-și-identitate-nativă-pentru-handoff"
+    },
+    {
+      "id": "COOKIE-01",
+      "group": "cookie_lease",
+      "polarity": "positive",
+      "scenario": "A foreground Browser lease disables cookie acceptance only in the dedicated Browser process and restores the prior setting when Hades returns to foreground.",
+      "stimulus": "Start with main-process acceptance true, enter Browser foreground, then stop Browser and foreground the main Hades activity.",
+      "expected": "The Browser process uses the Browser policy while visible and restores its saved value on stop; the main process setting stays unchanged throughout.",
+      "oracle": "Browser-process before/active/after values are true/false/true; main-process value is true in every observation; process names differ.",
+      "spec_ref": "BROWSER_CONTRACT.md#3-lease-pentru-setarea-process-wide-cookiemanager"
+    },
+    {
+      "id": "COOKIE-02",
+      "group": "cookie_lease",
+      "polarity": "positive",
+      "scenario": "The lease restores a pre-existing false value rather than assuming the default is true.",
+      "stimulus": "Set the Browser-process CookieManager value to false before acquire, then acquire and release the last lease.",
+      "expected": "After release, the value is exactly false.",
+      "oracle": "Recorded initial and final values are both false; no hard-coded default is used.",
+      "spec_ref": "BROWSER_CONTRACT.md#3-lease-pentru-setarea-process-wide-cookiemanager"
+    },
+    {
+      "id": "COOKIE-03",
+      "group": "cookie_lease",
+      "polarity": "positive",
+      "scenario": "Explicit close/finish releases the lease and restores the previous value.",
+      "stimulus": "Acquire one foreground lease with prior value true, then close the Browser activity through its UI path.",
+      "expected": "Close releases exactly once and restores true before leaving Browser lifecycle.",
+      "oracle": "Lease owner count becomes zero, Browser-process setting is true, and main-process setting remains unchanged.",
+      "spec_ref": "BROWSER_CONTRACT.md#3-lease-pentru-setarea-process-wide-cookiemanager"
+    },
+    {
+      "id": "COOKIE-04",
+      "group": "cookie_lease",
+      "polarity": "positive",
+      "scenario": "Unexpected Activity destruction releases the lease and restores the previous value.",
+      "stimulus": "Acquire one foreground lease with prior value true, then destroy the activity without invoking the normal close path.",
+      "expected": "The destroy cleanup releases the lease idempotently and restores true.",
+      "oracle": "After destroy handling, owner count is zero and the Browser-process setting equals the saved baseline.",
+      "spec_ref": "BROWSER_CONTRACT.md#3-lease-pentru-setarea-process-wide-cookiemanager"
+    },
+    {
+      "id": "COOKIE-05",
+      "group": "cookie_lease",
+      "polarity": "positive",
+      "scenario": "Overlapping owners are serialized/ref-counted; only the final release restores, and duplicate release is harmless.",
+      "stimulus": "Acquire two owner tokens, release the first twice, then release the second once.",
+      "expected": "The setting remains at Browser policy while one live owner remains and restores the saved baseline after the last owner releases.",
+      "oracle": "Refcount transitions 0→1→2→1→1→0; restore occurs exactly once at the final transition.",
+      "spec_ref": "BROWSER_CONTRACT.md#3-lease-pentru-setarea-process-wide-cookiemanager"
+    },
+    {
+      "id": "COOKIE-06",
+      "group": "cookie_lease",
+      "polarity": "positive",
+      "scenario": "A separate-process probe proves the existing main Hades WebView's process-wide setting is not changed.",
+      "stimulus": "Observe CookieManager in :main, acquire/use/release the lease in :browser, and compare values before, during, and after.",
+      "expected": "The main-process value is identical at every observation and the processes are distinct.",
+      "oracle": "IPC probe reports unchanged main values and Android process names show :main versus :browser.",
+      "spec_ref": "BROWSER_CONTRACT.md#3-lease-pentru-setarea-process-wide-cookiemanager"
+    },
+    {
+      "id": "COOKIE-07",
+      "group": "cookie_lease",
+      "polarity": "negative",
+      "scenario": "An unrelated WebView/consumer sharing :browser is rejected before a process-wide CookieManager mutation.",
+      "stimulus": "Configure an unrelated WebView owner in :browser and attempt to acquire the Browser lease.",
+      "expected": "Fail closed before changing CookieManager; do not claim this process-wide setting is isolated per WebView.",
+      "oracle": "Lease acquisition is rejected, CookieManager remains at the prior value, and the unrelated WebView observes no transition.",
+      "spec_ref": "BROWSER_CONTRACT.md#3-lease-pentru-setarea-process-wide-cookiemanager"
+    },
+    {
+      "id": "CONS-11",
+      "group": "consent",
+      "polarity": "negative",
+      "scenario": "Navigation, backgrounding or any Browser window/focus identity change revokes outstanding consent immediately.",
+      "stimulus": "Tap once, then in separate deterministic runs start a top-level navigation (including redirect/back/forward/reload), background BrowserActivity, or change the active window/windowId before capture.",
+      "expected": "Invalidate the existing token immediately; no capture or POST occurs from that tap after any event.",
+      "oracle": "Each event variant records token=revoked and capture=0, POST=0; after the state stabilizes, exactly one fresh explicit native tap is required for a new capture.",
+      "spec_ref": "BROWSER_CONTRACT.md#2-consimțământ-exact-și-identitate-nativă-pentru-handoff"
+    },
+    {
+      "id": "CONS-12",
+      "group": "consent",
+      "polarity": "positive",
+      "scenario": "Consent UX is visible native BrowserActivity chrome outside WebView and names the current target.",
+      "stimulus": "Render a native, non-WebView control labelled exactly “Capturează pagina o dată” beside the current/target URL; load page text and virtual nodes with similar labels inside WebView.",
+      "expected": "The displayed URL and explicit one-shot label belong to native BrowserActivity views outside the WebView subtree; only the direct listener on the retained native button can issue consent.",
+      "oracle": "The live native View hierarchy places URL and consent control in Browser chrome outside WebView; page text/nodes do not dispatch or replace the control or invoke its listener.",
+      "spec_ref": "BROWSER_CONTRACT.md#2-consimțământ-exact-prin-controlul-nativ-și-handoff"
+    },
+    {
+      "id": "CONS-13",
+      "group": "consent",
+      "polarity": "positive",
+      "scenario": "Accessibility ACTION_CLICK on the retained native consent Button is explicit consent when Android delivers it to that exact View's direct listener.",
+      "stimulus": "Dispatch ACTION_CLICK to the retained native Button through its framework accessibility-action path so performClick reaches its attached OnClickListener; keep that same View attached in BrowserActivity chrome with a real ViewParent ancestry outside WebView and keep URL, window, foreground and navigation epoch stable.",
+      "expected": "Accept the native ACTION_CLICK only when the direct listener receives the exact retained View (`clickedView == consentButton`) and its current real ancestry stays outside WebView; issue one token for the captured URL, one capture and at most one POST.",
+      "oracle": "The framework ACTION_CLICK reaches the listener attached to the identical retained native View; the live ViewParent chain reaches the Activity root without WebView; native_click_count=1, token=1, capture=1 and POST=1 maximum.",
+      "spec_ref": "BROWSER_CONTRACT.md#2-consimțământ-exact-prin-controlul-nativ-și-handoff",
+      "native_click_oracle": "ACTION_CLICK is valid only by reaching the direct listener attached to the retained native button instance (`clickedView == consentButton`) with verified live ViewParent ancestry outside WebView; no service callback or virtual-node mapping is used."
+    },
+    {
+      "id": "CONS-14",
+      "group": "consent",
+      "polarity": "positive",
+      "scenario": "A valid native activation shows one-page capture-in-progress state and the captured origin in BrowserActivity chrome.",
+      "stimulus": "Activate the retained native consent button by tap or qualifying ACTION_CLICK while the current URL is https://docs.example.test/guide and all consent checks pass; inspect the native UI after token acceptance and before capture/POST completion.",
+      "expected": "Show native-only “Captură în curs” for the single authorized page and display its captured origin https://docs.example.test; bind both to the one-shot token and captured URL.",
+      "oracle": "Before capture/POST completes, BrowserActivity chrome visibly shows “Captură în curs” and the exact captured origin; one token authorizes no more than one page capture and one POST; no page/DOM success signal is emitted.",
+      "spec_ref": "BROWSER_CONTRACT.md#2-consimțământ-exact-prin-controlul-nativ-și-handoff"
+    },
+    {
+      "id": "CONS-15",
+      "group": "consent",
+      "polarity": "negative",
+      "scenario": "Navigation or foreground loss during capture-in-progress revokes the token, cancels the state and requires fresh native activation.",
+      "stimulus": "After valid native tap or qualifying ACTION_CLICK enters “Captură în curs”, separately start a top-level navigation and move BrowserActivity out of foreground before the pending capture/POST completes; then return to a stable page.",
+      "expected": "Each event revokes the token immediately, cancels the in-progress state, suppresses any pending capture/POST and requires a new native activation after foreground/page stabilization.",
+      "oracle": "For each mutation, prior token=revoked, pending POST=0 and no automatic retry; after return the old token remains unusable and exactly one fresh valid native activation is needed.",
+      "spec_ref": "BROWSER_CONTRACT.md#2-consimțământ-exact-prin-controlul-nativ-și-handoff"
+    },
+    {
+      "id": "CONS-16",
+      "group": "consent",
+      "polarity": "negative",
+      "scenario": "A virtual WebView node receives no success feedback when it requests consent or when native capture succeeds.",
+      "stimulus": "Dispatch ACTION_CLICK to a page-created virtual node imitating the native button, then in a separate run complete a valid native-button capture while observing page accessibility events, DOM-visible messages and virtual-node state.",
+      "expected": "The virtual action creates no native listener call, token, capture or POST; even a successful native capture emits status only in BrowserActivity chrome and never reports success to page/virtual nodes or DOM.",
+      "oracle": "Virtual ACTION_CLICK yields native_click_count=0, token=0, capture=0, POST=0 and zero success feedback; the separate successful native run has zero page/DOM/virtual-node success events.",
+      "spec_ref": "BROWSER_CONTRACT.md#2-consimțământ-exact-prin-controlul-nativ-și-handoff"
+    }
+  ]
+}

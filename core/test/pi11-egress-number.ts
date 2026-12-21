@@ -1,0 +1,12 @@
+import { creeazăLedgerEgress } from "../src/egress-ledger.ts";
+import { extrageCifre, leagăCifre } from "../src/number-grounding.ts";
+let p=0,f=0; const ck=(n:string,c:boolean)=>{c?p++:f++;console.log(c?" ok":" FAIL",n)};
+const l=creeazăLedgerEgress({acum:()=>Date.parse("2026-12-21T10:00:00Z")});
+const arunca=(fn:()=>unknown)=>{try{fn();return false}catch{return true}};
+ck("7 zi 2026-13-45 arunca",arunca(()=>l.sumarZilnic("2026-13-45")));
+ck("7 zi 2026-02-30 arunca",arunca(()=>l.sumarZilnic("2026-02-30")));
+ck("7 zi valida goala ok",l.sumarZilnic("2026-12-20").apeluriCloud===0);
+ck("8 interval 2-3 valori",JSON.stringify(extrageCifre("intre 2-3 zile").map(c=>c.valoare))==="[2,3]");
+ck("8 negativ real pastrat",extrageCifre("sunt -5 grade")[0]?.valoare===-5);
+ck("8 legare interval verificata",leagăCifre("intre 2-3 zile",[{id:"s",fel:"calcul",etichetă:"x",valori:[2,3]}]).neverificate===0);
+console.log(`pi11-egress-number ${p}/${p+f}`); if(f)process.exit(1);

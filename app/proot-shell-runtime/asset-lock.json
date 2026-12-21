@@ -1,0 +1,29 @@
+{
+  "format": 1,
+  "payloads": {
+    "assets/alpine-minirootfs.tar.gz": "ec3045bc27d4fdb0a6f4405f7f8a71058477832225c03f853f062e949d442964",
+    "lib/arm64-v8a/libandroid-shmem.so": "84475798e07c8174dbbfaec70a827fdb02f19ffa69a589380c13e7507fd0e731",
+    "lib/arm64-v8a/libproot-loader.so": "1da54355333cca3fb6ee10e3b82a24df24fb230c99241ce83809bf9e240609b5",
+    "lib/arm64-v8a/libproot-loader32.so": "c429996fee730e1a4fe12625b22dab5a5bc2847a4cae274d36fd4a19cd8299a8",
+    "lib/arm64-v8a/libproot.so": "052423fcc8a4c8c67f7b438ef9970f4c2360a37d9cb7c06f863aaeaa2473c2bd",
+    "lib/arm64-v8a/libtalloc.so": "71983028b0c38e5e3efe635a3c249724d6af73dfee7c40731430b397599e6cb5"
+  },
+  "sources": {
+    "alpine-rootfs": {
+      "filename": "alpine-minirootfs-3.25.1-aarch64.tar.gz",
+      "sha256": "ec3045bc27d4fdb0a6f4405f7f8a71058477832225c03f853f062e949d442964"
+    },
+    "libandroid-shmem": {
+      "filename": "libandroid-shmem_0.7_aarch64.deb",
+      "sha256": "0da3a24d558b93c92bcf8d611e0826a99ff96e396b148e6cdf33b47c47c57ff6"
+    },
+    "libtalloc": {
+      "filename": "libtalloc_2.6.0_aarch64.deb",
+      "sha256": "9e1a28ccd53d96cf3f45ee51275f006f642cada4ee551dc38a1a96d4978d753d"
+    },
+    "proot": {
+      "filename": "proot_5.1.107.105_aarch64.deb",
+      "sha256": "da329490a50b9708d3be17357013cb3cd1c20b84c1849b51d437cb19ea2b1439"
+    }
+  }
+}

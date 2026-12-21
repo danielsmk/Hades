@@ -1,0 +1,12 @@
+import { analizeazaComanda } from "../src/command-lint.ts";
+import { scaneazaText } from "../src/redaction-shield.ts";
+let p=0,f=0; const ck=(n:string,c:boolean)=>{c?p++:f++;console.log(c?" ok":" FAIL",n)};
+ck("4 echo|sh critic",analizeazaComanda("echo pwn | sh").riscMaxim==="critic");
+ck("4 cat|sudo bash critic",analizeazaComanda("cat x.sh | sudo bash").riscMaxim==="critic");
+ck("4 pipe grep nu e critic",analizeazaComanda("cat x.txt | grep shell").riscMaxim!=="critic");
+const r=scaneazaText("Vorbesc cu Ștefan azi despre plan",{numeCunoscute:["Ștefan"]});
+ck("5 nume diacritic gasit",r.constatari.some(c=>c.tip==="nume"));
+ck("5 nume diacritic mascat",!(r.textMascat??"").includes("Ștefan"));
+const r2=scaneazaText("Ștefania a venit",{numeCunoscute:["Ștefan"]});
+ck("5 prefix nu e nume intreg",!r2.constatari.some(c=>c.tip==="nume"));
+console.log(`pi11-lint-redact ${p}/${p+f}`); if(f)process.exit(1);

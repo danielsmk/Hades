@@ -1,0 +1,15 @@
+*.apk
+*.idsig
+*.keystore
+build/
+*.bak*
+*.orig
+src-backup*/
+shots*/
+.env
+.env.*
+*token*
+*.key
+*.pem
+proot-shell-runtime/assets/
+proot-shell-runtime/lib/

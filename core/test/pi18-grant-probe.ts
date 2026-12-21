@@ -1,0 +1,20 @@
+import assert from "./assert-shim.ts";
+let n=0; const check=(name:string,cond:boolean,extra="")=>{n++;assert.ok(cond,`${name} ${extra}`);console.log(`ok ${n} - ${name}`);};
+
+import { creeazaGrant } from "../src/expiring-grant.ts";
+import { ProbeRegistry } from "../src/probe-registry.ts";
+const g=creeazaGrant({id:"g",scope:["a:b"],ttlMs:999999999,maxFolosiri:1,acumMs:0,ttlMaximMs:NaN});
+check("ttlMaximMs NaN respins", g.creat===false, JSON.stringify(g));
+const g2=creeazaGrant({id:"g",scope:["a:b"],ttlMs:1000,maxFolosiri:1,acumMs:0,ttlMaximMs:0});
+check("ttlMaximMs 0 respins", g2.creat===false);
+const g3=creeazaGrant({id:"g",scope:["a:b"],ttlMs:1000,maxFolosiri:1,acumMs:0,ttlMaximMs:2000});
+check("ttlMaximMs valid ok", g3.creat===true);
+const now=Date.now();
+const reg=new ProbeRegistry();
+reg.register({id:"x",label:"X",claim:"x"});
+check("pass real acceptat", reg.record("x",{outcome:"pass",evidence:"real",source:"s",at:now-1000})===true);
+let refuzate=0;
+for(let i=0;i<20;i++) if(!reg.record("x",{outcome:"pass",evidence:"viitor",source:"s",at:now+1e12+i})) refuzate++;
+check("dovezi viitor indepartat refuzate", refuzate===20, String(refuzate));
+check("proba reala ramane proven", reg.status("x",now)?.state==="proven", reg.status("x",now)?.state);
+console.log(`pi18-grant-probe: ${n}/${n}`);

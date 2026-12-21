@@ -1,0 +1,60 @@
+HADES PRoot Shell — THIRD-PARTY NOTICES
+Version: 0.20
+
+This application bundles the components below. Their license texts are provided in the adjacent `licenses/` directory and in the APK at `assets/licenses/`.
+
+1. Termux PRoot 5.1.107.105 (aarch64)
+License: GNU GPL version 2 or, at your option, any later version (GPL-2.0-or-later).
+Official package: https://packages.termux.dev/apt/termux-main/pool/main/p/proot/proot_5.1.107.105_aarch64.deb
+Package SHA-256: da329490a50b9708d3be17357013cb3cd1c20b84c1849b51d437cb19ea2b1439
+Source and build recipe: https://github.com/termux/termux-packages/blob/master/packages/proot/build.sh
+Upstream source: https://github.com/termux/proot/tree/v5.1.107.105
+License text: licenses/GPL-2.0.txt
+Android packaging change: the PRoot executable is stored as `lib/arm64-v8a/libproot.so` so Android extracts it into the native library directory. To make Android extract the dependent library, its ELF `DT_NEEDED` entry was changed from `libtalloc.so.2` to `libtalloc.so`; no other PRoot ELF data is intentionally changed by the preparation script. The two official PRoot loader files are also stored under `.so` filenames for Android extraction.
+
+2. libtalloc 2.6.0 (aarch64)
+License: GNU GPL version 3 (Termux package recipe declares GPL-3.0).
+Official package: https://packages.termux.dev/apt/termux-main/pool/main/libt/libtalloc/libtalloc_2.6.0_aarch64.deb
+Package SHA-256: 9e1a28ccd53d96cf3f45ee51275f006f642cada4ee551dc38a1a96d4978d753d
+Source and build recipe: https://github.com/termux/termux-packages/blob/master/packages/libtalloc/build.sh
+Upstream source: https://www.samba.org/ftp/talloc/talloc-2.6.0.tar.gz
+Source archive SHA-256: 26e4cfaaf37ef924b453079fcc08ef5deb612caf6579b11fe29ebedd6f60d93d
+License text: licenses/GPL-3.0.txt
+
+3. libandroid-shmem 0.7 (aarch64)
+License: BSD 3-Clause.
+Official package: https://packages.termux.dev/apt/termux-main/pool/main/liba/libandroid-shmem/libandroid-shmem_0.7_aarch64.deb
+Package SHA-256: 0da3a24d558b93c92bcf8d611e0826a99ff96e396b148e6cdf33b47c47c57ff6
+Source and build recipe: https://github.com/termux/termux-packages/blob/master/packages/libandroid-shmem/build.sh
+Upstream source: https://github.com/termux/libandroid-shmem/tree/v0.7
+Source archive SHA-256: 1e5ff8459bc0a8c229dd8a94b27d119987e09ef3414331c2b5ebfff20b98e867
+License text: licenses/BSD-3-Clause.txt
+
+4. Alpine Linux mini-rootfs 3.25.1 (aarch64)
+Official release archive: https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/aarch64/alpine-minirootfs-3.25.1-aarch64.tar.gz
+Archive SHA-256: ec3045bc27d4fdb0a6f4405f7f8a71058477832225c03f853f062e949d442964
+Official Alpine APK index: https://dl-cdn.alpinelinux.org/alpine/v3.25/main/aarch64/APKINDEX.tar.gz
+Alpine packaging sources: https://gitlab.alpinelinux.org/alpine/aports/-/tree/3.25-stable/main
+The included rootfs has 16 installed package records in `/lib/apk/db/installed`; the package identifiers and license expressions below are read from that metadata. The exact source origins are also listed there.
+
+Package                         Version       License expression
+alpine-baselayout                3.8.0-r0      GPL-2.0-only
+alpine-baselayout-data           3.8.0-r0      GPL-2.0-only
+alpine-keys                      2.6-r0        MIT
+alpine-release                   3.25.1-r0     MIT
+apk-tools                        3.0.12-r0     GPL-2.0-only
+busybox                          1.38.0-r9     GPL-2.0-only
+busybox-binsh                    1.38.0-r9     GPL-2.0-only
+ca-certificates-bundle           20261020-r0   MPL-2.0 AND MIT
+libapk                           3.0.12-r0     GPL-2.0-only
+libcrypto3                       3.5.10-r0     Apache-2.0
+libssl3                          3.5.10-r0     Apache-2.0
+musl                             1.2.6-r7      MIT
+musl-utils                       1.2.6-r7      MIT AND BSD-2-Clause AND GPL-2.0-or-later
+scanelf                          1.3.11-r0     GPL-2.0-only
+ssl_client                       1.38.0-r9     GPL-2.0-only
+zlib                             1.4-r0        Zlib
+
+License texts included for the Alpine package records: licenses/GPL-2.0.txt, licenses/BSD-2-Clause.txt, licenses/MIT.txt, licenses/MPL-2.0.txt, licenses/Apache-2.0.txt, and licenses/Zlib.txt. Alpine is a collection of separately licensed packages; the table is not a replacement for their individual notices or source obligations.
+
+Distribution note: PRoot is GPL-2.0-or-later, while its dynamically linked `libtalloc` dependency is GPL-3.0. A release that distributes this linked runtime must use a license-compatible distribution path and provide the corresponding source for the exact versions above. The application's own licensing is not changed by this notice file; confirm the combined distribution terms before distributing the APK publicly.

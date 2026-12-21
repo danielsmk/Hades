@@ -1,0 +1,18 @@
+import { TriggerEngine } from "../src/triggers.ts";
+import { comparaCanar } from "../src/canary.ts";
+let p=0,f=0; const ck=(n:string,c:boolean)=>{c?p++:f++;console.log(c?" ok":" FAIL",n)};
+const T=new Date(2026,11,21,10,0,0).getTime();
+const ev={id:"e1",kind:"file-changed" as const,subject:"status.json"};
+const off=new TriggerEngine([{id:"r",kind:"file-changed",subject:"status.json",proposalTitle:"x",enabled:false}]);
+ck("11 disabled suprima",off.evaluate(ev,T).proposals.length===0);
+const stare=off.serialize();
+ck("11 disabled nu consuma seen",!stare.seenEventIds.includes("e1"));
+const on=TriggerEngine.restore([{id:"r",kind:"file-changed",subject:"status.json",proposalTitle:"x",enabled:true}],stare);
+ck("11 retry dupa enabled trage",on.evaluate(ev,T+1000).proposals.length===1);
+ck("11 duplicat dupa propunere suprimat",on.evaluate(ev,T+2000).suppressed.some(s=>s.reason==="duplicate-event"));
+const suita={id:"s",versiune:"v1",inghetataLa:T,cazuri:[{id:"a",titlu:"A",greutate:0},{id:"b",titlu:"B",greutate:0}]};
+const v=comparaCanar(suita as never,[{id:"a",trecut:true},{id:"b",trecut:true}],[{id:"a",trecut:true},{id:"b",trecut:true}],T);
+ck("12 greutate zero blocheaza",v.promovare==="blocată");
+const suita2={id:"s",versiune:"v1",inghetataLa:T,cazuri:[{id:"a",titlu:"A",greutate:-1}]};
+ck("12 greutate negativa blocheaza",comparaCanar(suita2 as never,[{id:"a",trecut:true}],[{id:"a",trecut:true}],T).promovare==="blocată");
+console.log(`pi11-triggers-canary ${p}/${p+f}`); if(f)process.exit(1);
