@@ -7,5 +7,6 @@ export function parseEnvInt(value: string | undefined, fallback: number, min: nu
   const n = Number(trimmed);
   if (!Number.isFinite(n)) return fallback;
   const int = Math.floor(n);
+  if (int > Number.MAX_SAFE_INTEGER) return fallback;
   return int >= min ? int : fallback;
 }

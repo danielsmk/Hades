@@ -222,6 +222,7 @@ export function sanitizePayload(value: unknown, depth = 0): unknown {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
     if (CONTENT_KEYS.has(k) && typeof v === "string") out[k + "_len"] = v.length;
+    else if (CONTENT_KEYS.has(k)) out[k + "_len"] = typeof v === "object" && v !== null ? 0 : String(v).length;
     else if (k === "arguments" && typeof v === "object" && v !== null) {
       const args = v as Record<string, unknown>;
       out.args_keys = Object.keys(args);
@@ -1330,7 +1331,7 @@ export class MeowCore {
       // Misiuni: format nou, cu fallback la coada veche.
       const records: MissionRecord[] = Array.isArray(state.missions)
         ? state.missions
-        : (state.queue ?? []).map((q) => ({
+        : (Array.isArray(state.queue) ? state.queue : []).map((q) => ({
             id: q.id, text: q.text, state: "queued" as const, queued_at: q.queued_at,
           }));
       for (const rec of records) this.missions.set(rec.id, rec);
@@ -1355,7 +1356,7 @@ export class MeowCore {
       const SAFE_REEXEC = new Set(["write_file", "file_edit", "memory_proposal",
         "settings_update", "update_publish", "job_create", "create_artifact"]);
       let restored = 0, expired = 0, pendingExec = 0;
-      for (const a of state.approvals ?? []) {
+      for (const a of Array.isArray(state.approvals) ? state.approvals : []) {
         if (!a.operation_id) a.operation_id = resolveOperationId();
         if (!this.operations.get(a.operation_id)) {
           this.operations.claim({
@@ -1401,7 +1402,8 @@ export class MeowCore {
           continue;
         }
         if (a.status !== "pending") continue;
-        if (Date.parse(a.expires_at) <= Date.now()) {
+        const expMs = Date.parse(a.expires_at);
+        if (Number.isNaN(expMs) || expMs <= Date.now()) {
           expired++;
           this.operations.transition(a.operation_id, "timeout",
             "aprobare expirată la restart (timeout = refuz)");

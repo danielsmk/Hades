@@ -155,7 +155,7 @@ export function creeazăLedgerEgress(opțiuni: {
     listă: () => chitanțe.map((c) => ({ ...c, categorii: [...c.categorii] })),
     sumarZilnic,
     curățăExpirate() {
-      const t = acum();
+      const t = ceasValid();
       const înainte = chitanțe.length;
       for (let i = chitanțe.length - 1; i >= 0; i--)
         if (Date.parse(chitanțe[i].expirăLa) <= t) chitanțe.splice(i, 1);

@@ -131,9 +131,14 @@ export class DeviceStore {
     try {
       const parsed = JSON.parse(readFileSync(this.devicesPath, "utf8")) as
         { devices?: StoredDevice[] } | StoredDevice[];
-      const list = Array.isArray(parsed) ? parsed : parsed.devices;
-      this.devices = (Array.isArray(list) ? list : []).map((d) => {
-        const perms = sanitizePerms((d as StoredDevice).perms, d.scope);
+      const list = Array.isArray(parsed) ? parsed : parsed?.devices;
+      const valid = (Array.isArray(list) ? list : []).filter((d): d is StoredDevice =>
+        !!d && typeof d === "object" && !Array.isArray(d)
+        && typeof d.id === "string" && d.id !== ""
+        && typeof d.token_hash === "string" && d.token_hash !== ""
+        && (d.scope === "local" || d.scope === "cloud"));
+      this.devices = valid.map((d) => {
+        const perms = sanitizePerms(d.perms, d.scope);
         // Migrare hands.*: un device local care avea deja setul complet vechi
         // (inclusiv approve+admin) primește și mâinile — altfel telefonul
         // deja împerecheat ar pierde screen/pending/ACK la upgrade și ar
@@ -407,7 +412,8 @@ export function tokenFromRequest(req: Request): string | null {
   if (auth && /^Bearer\s+/i.test(auth)) return auth.replace(/^Bearer\s+/i, "").trim();
   const cookie = req.headers.get("cookie") ?? "";
   const m = cookie.match(/(?:^|;\s*)hades_session=([^;]+)/);
-  return m ? decodeURIComponent(m[1]!).trim() : null;
+  if (!m) return null;
+  try { return decodeURIComponent(m[1]!).trim(); } catch { return null; }
 }
 /** True dacă autentificarea vine doar din cookie (suprafață browser):
  * mutațiile cer atunci header-ul x-hades-client (CSRF peste SameSite). */

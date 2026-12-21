@@ -428,6 +428,14 @@ export function extractHeuristic(raw: string): DraftMemory[] {
 
 // ─── Store RMF: Markdown + frontmatter, manifest rebuildable ───
 
+// Confidence din frontmatter: NaN/Infinity/gol/non-numeric -> 0.7; finit în afara [0,1] -> clamp.
+function parseConfidence(raw: unknown, fallback = 0.7): number {
+  const s = typeof raw === "string" ? raw.trim() : raw;
+  const n = s === "" || s === null || s === undefined ? NaN : Number(s);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(1, Math.max(0, n));
+}
+
 function parseFrontmatter(raw: string): { fm: Record<string, string>; body: string } {
   if (!raw.startsWith("---\n")) return { fm: {}, body: raw };
   const end = raw.indexOf("\n---", 4);
@@ -593,7 +601,7 @@ export class MemoryStore {
         id: fm.id ?? randomUUID().slice(0, 12),
         type: (fm.type as MemoryType) ?? "episodic",
         text: body.trim(),
-        confidence: Number(fm.confidence ?? 0.7),
+        confidence: parseConfidence(fm.confidence),
         source: fm.source ?? "episod migrat",
         tier: isMemoryTier(fm.tier) ? fm.tier : "internal",
         veracity: (fm.veracity as Veracity) ?? "likely_true",
@@ -627,7 +635,7 @@ export class MemoryStore {
       this.records.set(fm.id, {
         id: fm.id, type: (fm.type as MemoryType) ?? "fact",
         text: fm.tier === "secret" ? "" : body.trim(),
-        confidence: Number(fm.confidence ?? 0.7),
+        confidence: parseConfidence(fm.confidence),
         source: fm.source ?? "necunoscut",
         tier: isMemoryTier(fm.tier) ? fm.tier : "internal",
         veracity: (fm.veracity as Veracity) ?? "inferred",
@@ -901,7 +909,8 @@ export class MemoryStore {
     if (p.kind === "merge" && target) {
       target.corroboration_count += 1;
       target.alpha += 1;
-      target.confidence = Math.min(0.99, target.confidence + 0.05);
+      const baseConfidence = Number.isFinite(target.confidence) ? target.confidence : 0.7;
+      target.confidence = Math.min(0.99, baseConfidence + 0.05);
       target.updated_at = nowIso();
       target.version += 1;
       this.writeRecord(target);

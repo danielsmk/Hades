@@ -110,7 +110,11 @@ function validRestorable(r: OperationRecord): boolean {
   const hashOk = typeof r.payload_hash === "string" && HASH_RE.test(r.payload_hash);
   const deliverables = r.deliveries ?? 0;
   const deliveriesOk = Number.isInteger(deliverables) && deliverables >= 0;
-  return kindOk && stateOk && hashOk && deliveriesOk;
+  const idOk = typeof r.operation_id === "string" && r.operation_id.trim() !== "";
+  const refOk = typeof r.ref_id === "string" && r.ref_id.trim() !== "";
+  const timestampsOk = typeof r.created_at === "string" && Number.isFinite(Date.parse(r.created_at))
+    && typeof r.updated_at === "string" && Number.isFinite(Date.parse(r.updated_at));
+  return kindOk && stateOk && hashOk && deliveriesOk && idOk && refOk && timestampsOk;
 }
 
 /** Cheia clientului, validată; absentă = UUID generat de server. */
@@ -248,8 +252,8 @@ export class OperationLedger {
     for (const op of this.byId.values()) refIds.add(op.ref_id);
     let sarite = 0;
     for (const r of records as OperationRecord[]) {
-      if (!r || typeof r.operation_id !== "string" || typeof r.ref_id !== "string") continue;
-      if (!validRestorable(r)) continue;
+      if (!r || typeof r.operation_id !== "string" || typeof r.ref_id !== "string") { sarite++; continue; }
+      if (!validRestorable(r)) { sarite++; continue; }
       if (this.byId.has(r.operation_id) || refIds.has(r.ref_id)) { sarite++; continue; }
       this.byId.set(r.operation_id, { ...r, deliveries: r.deliveries ?? 0 });
       refIds.add(r.ref_id);
