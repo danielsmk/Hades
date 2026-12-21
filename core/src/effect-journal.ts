@@ -18,6 +18,7 @@ export interface IntrareJurnal {
   args_hash: string;
   state: StareJurnal;
   result?: string;
+  result_truncated?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -56,6 +57,7 @@ function valideazaIntrare(x: unknown): x is IntrareJurnal {
     typeof e.state === "string" &&
     (STARI as string[]).includes(e.state) &&
     (e.result === undefined || typeof e.result === "string") &&
+    (e.result_truncated === undefined || typeof e.result_truncated === "boolean") &&
     typeof e.created_at === "string" &&
     typeof e.updated_at === "string"
   );
@@ -145,7 +147,9 @@ export class EffectJournal {
     const e = this.intrari[id];
     if (!e) throw new Error(`EFFECT_JOURNAL_UNKNOWN: ${id}`);
     e.state = "completed";
-    e.result = trunchiaza(String(result));
+    const text = String(result);
+    e.result = trunchiaza(text);
+    e.result_truncated = text.length > MAX_RESULT;
     e.updated_at = acum();
     this.persistă();
   }
@@ -197,6 +201,9 @@ export class EffectJournal {
 
     if (existent) {
       if (existent.state === "completed") {
+        if (existent.result_truncated === true) {
+          return { state: "uncertain", replayed: true };
+        }
         return { state: "completed", result: existent.result, replayed: true };
       }
       if (existent.state === "uncertain") {

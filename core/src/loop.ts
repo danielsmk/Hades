@@ -870,7 +870,7 @@ async function stateBuild(ctx: TurnContext, deps: LoopDeps, toolSelector: ToolSe
   if (!tools.find(t => t.name === 'final_answer')) tools = [...tools, { ...FINAL_ANSWER_TOOL_DEF }];
   ctx.selectedTools = tools;
   bus.emit({ type: 'tools:selected', count: tools.length, method: 'rag', query: ctx.msg.slice(0, 100) });
-  ctx.messages = [ctx.entries[0].message!, ...ctx.entries.slice(1).filter(e => e.message).map(e => e.message!)];
+  ctx.messages = entriesToMessages(ctx.entries);
   if (deps.onAfterBuild) await deps.onAfterBuild(ctx);
   return 'ok';
 }

@@ -21,9 +21,9 @@ function nonEmpty(v: unknown): v is string {
   return typeof v === "string" && v.trim().length > 0;
 }
 
-// string sau null
+// string ne-gol sau null
 function stringOrNull(v: unknown): v is string | null {
-  return v === null || typeof v === "string";
+  return v === null || nonEmpty(v);
 }
 
 // obiect non-null non-array

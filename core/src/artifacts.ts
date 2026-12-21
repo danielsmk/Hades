@@ -13,8 +13,8 @@
  * primele; scrierile sunt atomice (tmp + rename), ca în features/memory.
  */
 import {
-  existsSync, mkdirSync, readFileSync, readdirSync, renameSync,
-  unlinkSync, writeFileSync,
+  closeSync, constants as fsConstants, existsSync, mkdirSync, openSync,
+  readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync,
 } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -371,9 +371,19 @@ export class ArtifactsStore {
   }
 
   private writeAtomic(path: string, content: string): void {
-    const tmp = path + ".tmp";
-    writeFileSync(tmp, content);
-    renameSync(tmp, path);
+    const tmp = `${path}.${randomUUID()}.tmp`;
+    let fd = 0;
+    try {
+      fd = openSync(tmp, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL, 0o600);
+      writeFileSync(fd, content);
+      closeSync(fd);
+      fd = 0;
+      renameSync(tmp, path);
+    } catch (error) {
+      if (fd) { try { closeSync(fd); } catch { /* deja închis */ } }
+      try { unlinkSync(tmp); } catch { /* tmp nu a fost creat sau e deja mutat */ }
+      throw error;
+    }
   }
 }
 

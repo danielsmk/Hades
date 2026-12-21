@@ -612,56 +612,62 @@ export function makeCallModel(
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buf = "";
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, { stream: true });
-        let nl: number;
-        while ((nl = buf.indexOf("\n")) >= 0) {
-          const line = buf.slice(0, nl).trim();
-          buf = buf.slice(nl + 1);
-          if (!line.startsWith("data:")) continue;
-          const payload = line.slice(5).trim();
-          if (!payload || payload === "[DONE]") continue;
-          let chunk: {
-            choices?: Array<{
-              delta?: {
-                content?: string; reasoning_content?: string;
-                tool_calls?: Array<{
-                  index?: number; id?: string;
-                  function?: { name?: string; arguments?: string };
-                }>;
-              };
-              finish_reason?: string;
-            }>;
-            usage?: UsageRaw;
-          };
-          try { chunk = JSON.parse(payload); } catch { continue; }
-          if (chunk.usage) usageRaw = chunk.usage;
-          const choice = chunk.choices?.[0];
-          if (!choice) continue;
-          if (choice.finish_reason) finishReason = choice.finish_reason;
-          const delta = choice.delta?.content ?? "";
-          if (delta) { text += delta; options.callbacks.onToken(delta); }
-          if (choice.delta?.reasoning_content)
-            options.callbacks.onReasoning(choice.delta.reasoning_content);
-          for (const tc of choice.delta?.tool_calls ?? []) {
-            const idx = tc.index ?? 0;
-            let cur = calls.get(idx);
-            if (!cur) {
-              cur = { id: tc.id ?? `call_${idx}`, name: "", args: "", begun: false };
-              calls.set(idx, cur);
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          let nl: number;
+          while ((nl = buf.indexOf("\n")) >= 0) {
+            const line = buf.slice(0, nl).trim();
+            buf = buf.slice(nl + 1);
+            if (!line.startsWith("data:")) continue;
+            const payload = line.slice(5).trim();
+            if (!payload || payload === "[DONE]") continue;
+            let chunk: {
+              choices?: Array<{
+                delta?: {
+                  content?: string; reasoning_content?: string;
+                  tool_calls?: Array<{
+                    index?: number; id?: string;
+                    function?: { name?: string; arguments?: string };
+                  }>;
+                };
+                finish_reason?: string;
+              }>;
+              usage?: UsageRaw;
+            };
+            try { chunk = JSON.parse(payload); } catch { continue; }
+            if (chunk.usage) usageRaw = chunk.usage;
+            const choice = chunk.choices?.[0];
+            if (!choice) continue;
+            if (choice.finish_reason) finishReason = choice.finish_reason;
+            const delta = choice.delta?.content ?? "";
+            if (delta) { text += delta; options.callbacks.onToken(delta); }
+            if (choice.delta?.reasoning_content)
+              options.callbacks.onReasoning(choice.delta.reasoning_content);
+            for (const tc of choice.delta?.tool_calls ?? []) {
+              const idx = tc.index ?? 0;
+              let cur = calls.get(idx);
+              if (!cur) {
+                cur = { id: tc.id ?? `call_${idx}`, name: "", args: "", begun: false };
+                calls.set(idx, cur);
+              }
+              if (tc.id) cur.id = tc.id;
+              if (tc.function?.name) cur.name += tc.function.name;
+              if (cur.name && !cur.begun) {
+                cur.begun = true;
+                options.callbacks.onToolCallBegin(cur.id, cur.name);
+              }
+              const frag = tc.function?.arguments ?? "";
+              if (frag) { cur.args += frag; options.callbacks.onToolCallDelta(cur.id, frag); }
             }
-            if (tc.id) cur.id = tc.id;
-            if (tc.function?.name) cur.name += tc.function.name;
-            if (cur.name && !cur.begun) {
-              cur.begun = true;
-              options.callbacks.onToolCallBegin(cur.id, cur.name);
-            }
-            const frag = tc.function?.arguments ?? "";
-            if (frag) { cur.args += frag; options.callbacks.onToolCallDelta(cur.id, frag); }
           }
         }
+      } catch (err) {
+        // Stream rupt la mijloc: decontează textul deja primit înainte de a propaga eroarea.
+        if (text !== "") opts.budgets?.record(provider.id, estimateTokens(text), opts.now);
+        throw err;
       }
       const toolCalls: ToolCall[] = [...calls.values()].filter((c) => c.name).map((c) => ({
         id: c.id, name: c.name, arguments: parseArgs(c.args),

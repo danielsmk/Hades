@@ -6,7 +6,7 @@
  * directă. Tier-ul derivă din scope-ul tokenului (pi = cloud → confidential
  * rămâne withheld).
  *
- * Rulare: bun run src/mcp-memory.ts --url http://100.64.0.1:8890 \
+ * Rulare: bun run src/mcp-memory.ts --url http://<tailnet-ip>:8890 \
  *          --token-file ~/.config/hades/pi-token
  */
 import { readFileSync } from "node:fs";
@@ -75,6 +75,9 @@ async function callTool(name: string, a: Record<string, unknown>): Promise<strin
     return JSON.stringify(r.hits ?? [], null, 1);
   }
   if (name === "memory_propose") {
+    if (a.tier !== undefined && a.tier !== "internal" && a.tier !== "confidential") {
+      throw new Error(`tier invalid: ${String(a.tier)} (permis: internal | confidential)`);
+    }
     const r = await api("/memory/propose", {
       method: "POST",
       body: JSON.stringify({

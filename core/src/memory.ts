@@ -29,11 +29,15 @@
  *   nu e înlocuit de un candidat mai încrezător; conflictul devine propunere
  *   cu recomandare de păstrare.
  * - Stemming românesc ușor (Simi avea stemmer englezesc + prefix); sinonime RO.
+ * - Scope + provenance (harvest conceptual Hivekeep MIT + SenClaw MIT, fără cod
+ *   copiat): fiecare amintire/propunere are un scope valid, izolat la dedup,
+ *   recall, FTS și manifest; forget șterge fizic doar în scope-ul cerut, cu
+ *   ledger fără text/id brut și propuneri pending scrubuite.
  */
 import { createHash, randomUUID } from "node:crypto";
 import {
   appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync,
-  renameSync, writeFileSync,
+  renameSync, unlinkSync, writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
@@ -49,12 +53,29 @@ export type Veracity =
 /** Caller-ul derivă exclusiv din scope-ul tokenului de device (auth.ts). */
 export type CallerKind = "local" | "cloud";
 
+export const GLOBAL_SCOPE = "global";
+export const QUARANTINE_SCOPE = "quarantine";
+
+/** Scope valid: identificator scurt; quarantine e rezervat, nu cerut de apelanți. */
+export function isValidMemoryScope(v: unknown): v is string {
+  return typeof v === "string"
+    && v !== QUARANTINE_SCOPE
+    && /^[a-z0-9][a-z0-9:_-]{0,63}$/.test(v);
+}
+
+/** Normalizare la citirea de pe disc: lipsă/gol = global, invalid = quarantine. */
+function normalizeDiskScope(v: unknown): string {
+  if (v === undefined || v === null || v === "") return GLOBAL_SCOPE;
+  return isValidMemoryScope(v) ? v : QUARANTINE_SCOPE;
+}
+
 export interface MemoryRecord {
   id: string;
   type: MemoryType;
   text: string;
   confidence: number;
   source: string;
+  scope: string;
   tier: MemoryTier;
   veracity: Veracity;
   created_at: string;
@@ -83,6 +104,7 @@ export interface MemoryProposal {
   tier: MemoryTier;
   confidence: number;
   source: string;
+  scope: string;
   anchored: boolean;
   target_id: string | null;
   base_version: number | null;
@@ -103,6 +125,7 @@ export interface RecallHit {
   text: string;
   score: number;
   source: string;
+  scope: string;
   tier: MemoryTier;
   type: MemoryType;
   pinned: boolean;
@@ -451,7 +474,7 @@ function parseFrontmatter(raw: string): { fm: Record<string, string>; body: stri
 function renderRecord(r: MemoryRecord): string {
   const fm: Array<[string, string]> = [
     ["id", r.id], ["type", r.type], ["confidence", String(r.confidence)],
-    ["source", r.source], ["tier", r.tier], ["veracity", r.veracity],
+    ["source", r.source], ["scope", r.scope], ["tier", r.tier], ["veracity", r.veracity],
     ["created_at", r.created_at], ["updated_at", r.updated_at],
     ["valid_at", r.valid_at], ["invalid_at", r.invalid_at ?? ""],
     ["valid_until", r.valid_until ?? ""], ["superseded_by", r.superseded_by ?? ""],
@@ -505,6 +528,8 @@ export class MemoryStore {
     this.rebuildManifest();
     // Flush periodic al contoarelor de acces (nu ține procesul viu).
     this.flushTimer = setInterval(() => this.flushAccessCounts(), 60_000);
+    // SAFETY: unref există pe timerul Node/Bun; cast-ul păstrează tipul
+    // portabil și opțional, fără să țină procesul viu în CLI/teste.
     (this.flushTimer as unknown as { unref?: () => void }).unref?.();
   }
 
@@ -521,9 +546,10 @@ export class MemoryStore {
       const db = new Database(join(dataDir, "memory-fts.db"));
       db.run("PRAGMA journal_mode=WAL");
       db.run("PRAGMA busy_timeout=2000");
-      db.run("CREATE VIRTUAL TABLE IF NOT EXISTS mem_fts USING fts5(id UNINDEXED, text, tokenize='unicode61 remove_diacritics 2')");
+      // Schema veche nu avea coloana scope: drop + recreate ca index derivat.
+      db.run("DROP TABLE IF EXISTS mem_fts");
+      db.run("CREATE VIRTUAL TABLE mem_fts USING fts5(id UNINDEXED, scope UNINDEXED, text, tokenize='unicode61 remove_diacritics 2')");
       // Rebuild complet la boot: dovedește că indexul e derivat, nu sursă.
-      db.run("DELETE FROM mem_fts");
       for (const r of this.records.values()) this.ftsInsert(db, r);
       this.ftsDb = db;
     } catch {
@@ -532,8 +558,9 @@ export class MemoryStore {
   }
 
   private ftsInsert(db: Database, r: MemoryRecord): void {
-    if (r.tier === "secret" || !r.text) return; // secretul nu se indexează niciodată
-    db.run("INSERT INTO mem_fts (id, text) VALUES (?, ?)", [r.id, r.text]);
+    // secretul și carantina nu se indexează niciodată
+    if (r.tier === "secret" || r.scope === QUARANTINE_SCOPE || !r.text) return;
+    db.run("INSERT INTO mem_fts (id, scope, text) VALUES (?, ?, ?)", [r.id, r.scope, r.text]);
   }
 
   private ftsUpsert(r: MemoryRecord): void {
@@ -545,8 +572,8 @@ export class MemoryStore {
   }
 
   /** BM25 peste FTS5, cu expansiune de sinonime + prefix pe stem-uri RO. */
-  private ftsSearch(query: string, limit = 50): string[] {
-    if (!this.ftsDb) return [];
+  private ftsSearch(query: string, scopes: string[], limit = 50): string[] {
+    if (!this.ftsDb || !scopes.length) return [];
     const stems = new Set<string>();
     for (const w of contentTokens(query)) {
       stems.add(w);
@@ -556,9 +583,10 @@ export class MemoryStore {
       .map((t) => `"${t.replace(/"/g, "")}"*`);
     if (!terms.length) return [];
     try {
+      const placeholders = scopes.map(() => "?").join(",");
       const rows = this.ftsDb
-        .query("SELECT id FROM mem_fts WHERE mem_fts MATCH ? ORDER BY bm25(mem_fts) LIMIT ?")
-        .all(terms.join(" OR "), limit) as Array<{ id: string }>;
+        .query(`SELECT id FROM mem_fts WHERE scope IN (${placeholders}) AND mem_fts MATCH ? ORDER BY bm25(mem_fts) LIMIT ?`)
+        .all(...scopes, terms.join(" OR "), limit) as Array<{ id: string }>;
       return rows.map((r) => r.id);
     } catch {
       return [];
@@ -593,7 +621,8 @@ export class MemoryStore {
       const path = join(this.dir, file);
       const raw = readFileSync(path, "utf8");
       const { fm, body } = parseFrontmatter(raw);
-      if (fm.id && fm.version && fm.valid_at !== undefined && fm.invalid_at !== undefined) continue;
+      if (fm.id && fm.version && fm.valid_at !== undefined
+          && fm.invalid_at !== undefined && fm.scope !== undefined) continue;
       const bak = path + ".bak";
       if (!existsSync(bak)) copyFileSync(path, bak);
       const created = fm.created_at ?? nowIso();
@@ -603,6 +632,7 @@ export class MemoryStore {
         text: body.trim(),
         confidence: parseConfidence(fm.confidence),
         source: fm.source ?? "episod migrat",
+        scope: normalizeDiskScope(fm.scope),
         tier: isMemoryTier(fm.tier) ? fm.tier : "internal",
         veracity: (fm.veracity as Veracity) ?? "likely_true",
         created_at: created, updated_at: fm.updated_at ?? created,
@@ -637,6 +667,7 @@ export class MemoryStore {
         text: fm.tier === "secret" ? "" : body.trim(),
         confidence: parseConfidence(fm.confidence),
         source: fm.source ?? "necunoscut",
+        scope: normalizeDiskScope(fm.scope),
         tier: isMemoryTier(fm.tier) ? fm.tier : "internal",
         veracity: (fm.veracity as Veracity) ?? "inferred",
         created_at: created, updated_at: fm.updated_at ?? created,
@@ -650,11 +681,11 @@ export class MemoryStore {
         corroboration_count: Number(fm.corroboration_count ?? 0),
         version: Number(fm.version ?? 1), file,
       });
-      this.tokenCache.set(fm.id, contentTokens(
+      const loaded = this.records.get(fm.id)!;
+      this.tokenCache.set(fm.id, loaded.scope === QUARANTINE_SCOPE ? [] : contentTokens(
         fm.tier === "secret" ? "" : body.trim()));
     }
-    const counted = [...this.records.values()]
-      .filter((r) => !r.superseded_by && r.tier !== "secret");
+    const counted = [...this.records.values()].filter((r) => this.countedInHealth(r));
     // Candidați prin index inversat (token/sinonim/prefix-4): o pereche cu
     // overlap ≥0.75 are cel puțin un token potrivit, deci o cheie comună.
     const byKey = new Map<string, number[]>();
@@ -666,9 +697,10 @@ export class MemoryStore {
         for (const syn of SYNONYM_INDEX.get(t) ?? []) keys.add(syn);
       }
       for (const k of keys) {
-        const list = byKey.get(k) ?? [];
+        const scopedKey = `${r.scope}\u0000${k}`;
+        const list = byKey.get(scopedKey) ?? [];
         list.push(idx);
-        byKey.set(k, list);
+        byKey.set(scopedKey, list);
       }
     });
     const candidatePairs = new Set<string>();
@@ -690,13 +722,14 @@ export class MemoryStore {
   }
 
   private countedInHealth(r: MemoryRecord): boolean {
-    return !r.superseded_by && r.tier !== "secret";
+    return !r.superseded_by && r.tier !== "secret" && r.scope !== QUARANTINE_SCOPE;
   }
 
   private duplicatePairsWith(r: MemoryRecord, tokens: string[]): number {
     let n = 0;
     for (const other of this.records.values()) {
       if (other.id === r.id || !this.countedInHealth(other)) continue;
+      if (other.scope !== r.scope) continue;
       if (overlapTokens(tokens, this.tokenCache.get(other.id) ?? []) >= 0.75) n++;
     }
     return n;
@@ -712,7 +745,7 @@ export class MemoryStore {
       this.duplicateCount -= this.duplicatePairsWith(old, this.tokenCache.get(old.id) ?? []);
     }
     this.records.set(r.id, { ...r });
-    this.tokenCache.set(r.id, contentTokens(r.text));
+    this.tokenCache.set(r.id, r.scope === QUARANTINE_SCOPE ? [] : contentTokens(r.text));
     if (this.countedInHealth(r)) {
       this.duplicateCount += this.duplicatePairsWith(r, this.tokenCache.get(r.id) ?? []);
     }
@@ -721,8 +754,10 @@ export class MemoryStore {
   }
 
   /** Din index, fără recitire de disc. Copii: mutarea nu atinge indexul. */
-  all(): MemoryRecord[] {
-    return [...this.records.values()].map((r) => ({ ...r }));
+  all(scope?: string): MemoryRecord[] {
+    const records = [...this.records.values()];
+    const filtered = scope === undefined ? records : records.filter((r) => r.scope === scope);
+    return filtered.map((r) => ({ ...r }));
   }
 
   /** Manifestul e index derivat: se regenerează oricând din vault. */
@@ -731,9 +766,9 @@ export class MemoryStore {
     const manifest = {
       format: "RMF-1", generated_at: nowIso(), count: records.length,
       records: records.map((r) => ({
-        id: r.id, file: r.file, type: r.type, tier: r.tier,
+        id: r.id, file: r.file, type: r.type, scope: r.scope, tier: r.tier,
         version: r.version, superseded_by: r.superseded_by,
-        hash: sha256(r.tier === "secret" ? r.id : r.text),
+        hash: sha256(`${r.scope}:${r.tier === "secret" ? r.id : r.text}`),
       })),
     };
     const tmp = this.manifestPath + ".tmp";
@@ -752,11 +787,17 @@ export class MemoryStore {
    * faptele ajung în memorie doar prin propose()+aprobare (proposal-first).
    * Rămâne doar pentru seed explicit/teste care își asumă scrierea directă.
    */
-  addEpisode(text: string, source: string, opts: { veracity?: Veracity } = {}): MemoryRecord {
+  addEpisode(text: string, source: string,
+             opts: { veracity?: Veracity; scope?: string } = {}): MemoryRecord {
+    const scope = opts.scope ?? GLOBAL_SCOPE;
+    if (!isValidMemoryScope(scope)) {
+      throw new Error(`scope invalid: ${String(scope)}`);
+    }
     const id = randomUUID().slice(0, 12);
     const ts = nowIso();
     const record: MemoryRecord = {
       id, type: "episodic", text, confidence: 0.7, source,
+      scope,
       tier: "internal", veracity: opts.veracity ?? "likely_true",
       created_at: ts, updated_at: ts, valid_at: ts, invalid_at: null,
       valid_until: null, superseded_by: null,
@@ -771,15 +812,20 @@ export class MemoryStore {
 
   // ─── Propuneri proposal-first ───
 
-  proposals(): MemoryProposal[] {
-    return this.proposalsCache.map((p) => ({ ...p }));
+  proposals(scope?: string): MemoryProposal[] {
+    const list = scope === undefined
+      ? this.proposalsCache
+      : this.proposalsCache.filter((p) => p.scope === scope);
+    return list.map((p) => ({ ...p }));
   }
 
   private loadProposalsFromDisk(): MemoryProposal[] {
     if (!existsSync(this.proposalsPath)) return [];
     try {
       const parsed = JSON.parse(readFileSync(this.proposalsPath, "utf8")) as MemoryProposal[];
-      return Array.isArray(parsed) ? parsed : [];
+      return Array.isArray(parsed)
+        ? parsed.map((p) => ({ ...p, scope: normalizeDiskScope(p.scope) }))
+        : [];
     } catch { return []; }
   }
 
@@ -798,15 +844,19 @@ export class MemoryStore {
    */
   propose(input: {
     text: string; type?: MemoryType; tier?: MemoryTier;
-    confidence?: number; source?: string; anchored?: boolean;
+    confidence?: number; source?: string; anchored?: boolean; scope?: string;
   }): MemoryProposal {
+    const scope = input.scope ?? GLOBAL_SCOPE;
+    if (!isValidMemoryScope(scope)) {
+      throw new Error(`scope invalid: ${String(scope)}`);
+    }
     const rawText = stripPrivate(input.text).trim().slice(0, 1000);
     const isSecret = (input.tier ?? "internal") === "secret";
     // Secret: textul NU se stochează nicăieri — doar hash-ul lui. Nici
     // comparația de dedup/conflict nu rulează pe el (ar lăsa urme în ledger).
     const text = isSecret ? "" : rawText;
     const records = isSecret ? []
-      : this.all().filter((r) => !r.superseded_by && r.tier !== "secret");
+      : this.all().filter((r) => r.scope === scope && !r.superseded_by && r.tier !== "secret");
     let best: { record: MemoryRecord; sim: number; jaccard: number } | null = null;
     for (const record of records) {
       const sim = paraphraseSimilarity(text, record.text);
@@ -825,6 +875,7 @@ export class MemoryStore {
         ? Math.min(1, Math.max(0, input.confidence as number))
         : 0.8,
       source: input.source ?? "propunere",
+      scope,
       anchored: input.anchored ?? false,
       target_id: null, base_version: null, similarity: 0,
       conflict_reason: null, proposed_winner: "candidate",
@@ -877,7 +928,7 @@ export class MemoryStore {
     list.push(base);
     this.saveProposals(list);
     this.ledger({
-      event: "proposal:created", id: base.id, kind: base.kind,
+      event: "proposal:created", id: base.id, kind: base.kind, scope: base.scope,
       target_id: base.target_id, similarity: base.similarity,
       proposed_winner: base.proposed_winner, reason: base.reason,
     });
@@ -898,8 +949,16 @@ export class MemoryStore {
     // Idempotent: reaplicarea după crash (approved_pending_exec) nu dublează.
     if (p.status === "approved") return { ok: true, detail: "deja aplicată — idempotent, fără dublare" };
     if (p.status !== "pending") return { ok: false, detail: `propunere deja ${p.status}` };
+    if (!isValidMemoryScope(p.scope)) {
+      return { ok: false, detail: `scope invalid: ${String(p.scope)}` };
+    }
     const records = this.all();
     const target = p.target_id ? records.find((r) => r.id === p.target_id) : undefined;
+    if (target && target.scope !== p.scope) {
+      this.ledger({ event: "proposal:scope_mismatch", id: p.id, target_id: target.id,
+        scope: p.scope, target_scope: target.scope });
+      return { ok: false, detail: `SCOPE_MISMATCH: propunere ${p.scope}, țintă ${target.scope}` };
+    }
     if (target && p.base_version !== null && target.version !== p.base_version) {
       this.ledger({ event: "proposal:version_conflict", id: p.id, target_id: target.id,
         base_version: p.base_version, current_version: target.version });
@@ -920,6 +979,7 @@ export class MemoryStore {
       const ts = nowIso();
       this.writeRecord({
         id, type: p.type, text: p.text, confidence: p.confidence, source: p.source,
+        scope: p.scope,
         tier: p.tier, veracity: "contested", created_at: ts, updated_at: ts,
         valid_at: ts, invalid_at: null,
         valid_until: null, superseded_by: null, access_count: 0,
@@ -933,7 +993,7 @@ export class MemoryStore {
       const ts = nowIso();
       const record: MemoryRecord = {
         id, type: p.type, text: p.tier === "secret" ? "" : p.text,
-        confidence: p.confidence, source: p.source, tier: p.tier,
+        confidence: p.confidence, source: p.source, scope: p.scope, tier: p.tier,
         veracity: p.anchored ? "true" : "likely_true",
         created_at: ts, updated_at: ts, valid_at: ts, invalid_at: null,
         valid_until: null, superseded_by: null,
@@ -958,7 +1018,7 @@ export class MemoryStore {
     }
     p.status = "approved";
     this.saveProposals(list);
-    this.ledger({ event: "proposal:approved", id: p.id, kind: p.kind, detail });
+    this.ledger({ event: "proposal:approved", id: p.id, kind: p.kind, scope: p.scope, detail });
     this.rebuildManifest();
     return { ok: true, detail };
   }
@@ -971,6 +1031,56 @@ export class MemoryStore {
       this.saveProposals(list);
       this.ledger({ event: "proposal:rejected", id: p.id, kind: p.kind });
     }
+  }
+
+  /**
+   * Forget scope-bound: șterge fizic doar recordul din scope-ul cerut, scrub
+   * propunerile pending care-l ținteau și scrie ledger fără text/id brut.
+   */
+  forget(id: string, scope: string): boolean {
+    if (!isValidMemoryScope(scope)) return false;
+    const record = this.records.get(id);
+    if (!record || record.scope !== scope) return false;
+    if (this.countedInHealth(record)) {
+      this.duplicateCount -= this.duplicatePairsWith(record, this.tokenCache.get(id) ?? []);
+    }
+    const path = join(this.dir, record.file);
+    try { if (existsSync(path)) unlinkSync(path); } catch { /* deja absent */ }
+    try {
+      const bak = path + ".bak";
+      if (existsSync(bak)) unlinkSync(bak);
+    } catch { /* deja absent */ }
+    this.records.delete(id);
+    this.tokenCache.delete(id);
+    this.pendingAccess.delete(id);
+    if (this.ftsDb) {
+      try {
+        this.ftsDb.run("DELETE FROM mem_fts WHERE id = ?", [id]);
+        this.ftsDb.run("PRAGMA wal_checkpoint(TRUNCATE)");
+      } catch { /* index derivat */ }
+    }
+    const forgottenText = record.text;
+    const list = this.proposals();
+    let changed = false;
+    for (const p of list) {
+      if (p.status === "pending" && p.target_id === id) {
+        if (p.text) p.text_hash = sha256(p.text);
+        p.text = "";
+        p.status = "rejected";
+        p.reason = "țintă uitată (forget)";
+        changed = true;
+      } else if (forgottenText && p.text === forgottenText) {
+        // Propuneri deja aprobate cu același text: nu păstrăm textul uitat pe disc.
+        p.text_hash = sha256(p.text);
+        p.text = "";
+        changed = true;
+      }
+    }
+    if (changed) this.saveProposals(list);
+    this.ledger({ event: "memory:forgot", scope, id_hash: sha256(id) });
+    this.rebuildManifest();
+    this.healthDirty = true;
+    return true;
   }
 
   /** Feedback Beta: folosit = alpha++, corectat/ignorat = beta++. */
@@ -1001,11 +1111,20 @@ export class MemoryStore {
    * pentru held-out înainte/după.
    */
   recall(query: string, caller: CallerKind = "local", topK = 5, now = Date.now(),
-         opts: { asOf?: string; useFts?: boolean } = {}): RecallHit[] {
+         opts: { asOf?: string; useFts?: boolean; scope?: string; scopes?: string[] } = {}): RecallHit[] {
     // asOf prezent dar invalid/gol = fail-closed ([]), nu stare curentă.
     const asOfMs = opts.asOf === undefined ? null : Date.parse(opts.asOf);
     if (asOfMs !== null && Number.isNaN(asOfMs)) return [];
-    const records = this.all().filter((r) => {
+    const reqScopes = new Set<string>();
+    const hasScope = opts.scope !== undefined;
+    const hasScopes = opts.scopes !== undefined;
+    if (!hasScope && !hasScopes) reqScopes.add(GLOBAL_SCOPE);
+    if (hasScope) reqScopes.add(opts.scope as string);
+    if (hasScopes) for (const s of opts.scopes!) reqScopes.add(s);
+    if (!reqScopes.size) return [];
+    for (const s of reqScopes) if (!isValidMemoryScope(s)) return [];
+    // Filtrarea pe scope se aplică înainte de visible/asOf/pinned/withheld.
+    const records = this.all().filter((r) => reqScopes.has(r.scope)).filter((r) => {
       if (asOfMs !== null) {
         const from = Date.parse(r.valid_at || r.created_at);
         const until = r.invalid_at ? Date.parse(r.invalid_at) : null;
@@ -1020,7 +1139,7 @@ export class MemoryStore {
       .filter((x) => x.s > 0)
       .sort((a, b) => b.s - a.s);
     const ftsIds = (opts.useFts ?? this.ftsEnabled)
-      ? this.ftsSearch(query).filter((id) => visibleIds.has(id))
+      ? this.ftsSearch(query, [...reqScopes]).filter((id) => visibleIds.has(id))
       : [];
     const byRecency = [...visible]
       .map((r) => ({
@@ -1100,7 +1219,7 @@ export class MemoryStore {
     return {
       id: r.id,
       text: allowed ? r.text : `[withheld: memorie ${r.tier}, cere aprobarea lui Lord]`,
-      score, source: r.source, tier: r.tier, type: r.type,
+      score, source: r.source, scope: r.scope, tier: r.tier, type: r.type,
       pinned: r.pinned, withheld: !allowed,
     };
   }
@@ -1122,7 +1241,7 @@ export class MemoryStore {
 
   private computeHealth(now: number): { overall: number; total: number; proposals_pending: number;
     duplicates: number; contradictions: number; stale: number } {
-    const records = this.all().filter((r) => !r.superseded_by && r.tier !== "secret");
+    const records = this.all().filter((r) => this.countedInHealth(r));
     const total = records.length;
     const duplicates = this.duplicateCount;
     const pending = this.proposalsCache.filter((p) => p.status === "pending");

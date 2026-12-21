@@ -248,7 +248,16 @@ export function buildBwrapArgv(
     argv.push("--dir", "/tmp/home/.pi", "--dir", "/tmp/home/.pi/agent");
     for (const name of PI_CONFIG_FILES_RO) {
       const src = join(authDir, name);
-      if (!existsSync(src)) continue;
+      let st: ReturnType<typeof lstatSync>;
+      try { st = lstatSync(src); }
+      catch (e) {
+        if ((e as { code?: unknown })?.code === "ENOENT") continue;
+        throw new DelegateSandboxError(`delegate_to_pi refuzat: ${name} nu a putut fi verificat`);
+      }
+      if (st.isSymbolicLink() || !st.isFile()) {
+        throw new DelegateSandboxError(
+          `delegate_to_pi refuzat: ${name} nu este fișier regulat (symlink refuzat)`);
+      }
       argv.push("--ro-bind", realpathOr(src), `/tmp/home/.pi/agent/${name}`);
       configFilesRo.push(name);
     }

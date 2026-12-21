@@ -199,9 +199,13 @@ export class OAuthStateStore {
   private pending = new Map<string, PendingState>(); // cheie: hash(state)
   constructor(private nowFn: () => number = Date.now) {}
   issue(input: Omit<PendingState, "expires_at">): string {
+    const now = this.nowFn();
+    for (const [k, v] of this.pending) {
+      if (v.expires_at <= now) this.pending.delete(k);
+    }
     const state = b64url(randomBytes(32));
     const key = createHash("sha256").update(state).digest("hex");
-    this.pending.set(key, { ...input, expires_at: this.nowFn() + STATE_TTL_MS });
+    this.pending.set(key, { ...input, expires_at: now + STATE_TTL_MS });
     return state;
   }
   /** One-time: consumă indiferent de rezultat după potrivire; replay = null. */

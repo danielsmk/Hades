@@ -18,7 +18,7 @@
  */
 import { createHash } from "node:crypto";
 import {
-  existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync,
+  existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync,
 } from "node:fs";
 import { join, resolve, sep } from "node:path";
 
@@ -158,11 +158,17 @@ export class UpdateStore {
       throw new UpdateError("VALIDATION", 400, "file trebuie să fie basename .apk fără căi");
     }
     const path = this.apkPath(file);
-    if (!existsSync(path) || !statSync(path).isFile()) {
+    let st: ReturnType<typeof lstatSync>;
+    try { st = lstatSync(path); }
+    catch {
       throw new UpdateError("APK_NOT_FOUND", 404,
         `APK-ul ${file} nu există în directorul de release-uri`);
     }
-    const size = statSync(path).size;
+    if (st.isSymbolicLink() || !st.isFile()) {
+      throw new UpdateError("APK_NOT_FOUND", 404,
+        `APK-ul ${file} nu este fișier regulat (symlink refuzat)`);
+    }
+    const size = (st as unknown as { size: number }).size;
     if (size < 1) throw new UpdateError("VALIDATION", 400, `APK-ul ${file} e gol`);
     if (size > MAX_APK_BYTES) {
       throw new UpdateError("APK_TOO_LARGE", 413,
@@ -183,9 +189,15 @@ export class UpdateStore {
         "niciun update publicat încă");
     }
     const path = this.apkPath(manifest.file);
-    if (!existsSync(path) || !statSync(path).isFile()) {
+    let st: ReturnType<typeof lstatSync>;
+    try { st = lstatSync(path); }
+    catch {
       throw new UpdateError("APK_MISSING", 500,
         `APK-ul publicat ${manifest.file} lipsește de pe disc; nimic servit`);
+    }
+    if (st.isSymbolicLink() || !st.isFile()) {
+      throw new UpdateError("APK_MISSING", 500,
+        `APK-ul publicat ${manifest.file} nu este fișier regulat (symlink refuzat); nimic servit`);
     }
     const bytes = readFileSync(path);
     if (bytes.length !== manifest.size || sha256Bytes(bytes) !== manifest.sha256) {

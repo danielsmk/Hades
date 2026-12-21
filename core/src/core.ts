@@ -44,7 +44,7 @@ export { OperationConflictError, OperationIdError } from "./operations.ts";
 export type { OperationStatus } from "./operations.ts";
 import { runConfinedPi, DELEGATE_OUTPUT_CAP_BYTES, PI_CONFIG_FILES_RO } from "./delegate-sandbox.ts";
 import {
-  MemoryStore, extractHeuristic, isNoise,
+  MemoryStore, extractHeuristic, isNoise, isValidMemoryScope,
   type MemoryProposal, type MemoryTier, type MemoryType,
 } from "./memory.ts";
 import type {
@@ -2367,8 +2367,11 @@ export class MeowCore {
   proposeMemory(input: {
     text: string; type?: MemoryType; tier?: MemoryTier;
     confidence?: number; source?: string; anchored?: boolean;
-    operation_id?: string;
+    scope?: string; operation_id?: string;
   }): { proposal: MemoryProposal; approval: Approval } {
+    // Scope validat ÎNAINTE de claimApproval: zero chei orfane pe input invalid.
+    const scope = input.scope ?? "global";
+    if (!isValidMemoryScope(scope)) throw new Error(`scope invalid: ${scope}`);
     const opId = resolveOperationId(input.operation_id);
     const refId = randomUUID().slice(0, 8);
     // Amprenta pe hash-ul textului, nu pe text: secretul nu lasă urme noi.
@@ -2377,7 +2380,8 @@ export class MeowCore {
     const dup = this.claimApproval(opId, refId, "memory_proposal",
       { text_hash: sha256(input.text), type: input.type ?? "fact",
         tier: input.tier ?? "internal", confidence: input.confidence ?? 0.8,
-        source: input.source ?? null, anchored: input.anchored ?? false },
+        source: input.source ?? null, anchored: input.anchored ?? false,
+        scope },
       this.missionId);
     if (dup) {
       const proposalId = this.operations.get(opId)?.proposal_id ?? "";
@@ -2385,7 +2389,7 @@ export class MeowCore {
       if (proposal) return { proposal, approval: dup };
       this.operations.release(opId); // propunere dispărută: acceptare nouă
     }
-    const proposal = this.memory.propose(input);
+    const proposal = this.memory.propose({ ...input, scope });
     this.operations.update(opId, { proposal_id: proposal.id });
     const text = [
       `memory_proposal ${proposal.kind}`,
@@ -2394,6 +2398,7 @@ export class MeowCore {
         ? `[secret — conținutul nu se stochează; hash ${proposal.text_hash?.slice(0, 16) ?? "?"}…]`
         : proposal.text}`,
       `tip: ${proposal.type} · tier: ${proposal.tier} · încredere: ${proposal.confidence}`,
+      `scope: ${scope}`,
       proposal.target_id ? `țintă: ${proposal.target_id} (base-version ${proposal.base_version})` : "țintă: —",
       `motiv: ${proposal.reason}`,
       `câștigător propus: ${proposal.proposed_winner}`,
@@ -2413,7 +2418,7 @@ export class MeowCore {
     this.publishStream("approval_created",
       { id, tool: "memory_proposal", summary: approvalHumanSummary("memory_proposal", text) }, this.missionId);
     this.events.append("memory:proposal_created",
-      { proposal_id: proposal.id, approval_id: id, kind: proposal.kind },
+      { proposal_id: proposal.id, approval_id: id, kind: proposal.kind, scope },
       this.missionId, id);
     const { resolve: _r, timer: _t, ...approval } = p;
     return { proposal, approval };
@@ -2474,11 +2479,13 @@ export class MeowCore {
     // Doar fapte din textul misiunii, prin gate; niciodată din rezultat/tool output.
     for (const draft of extractHeuristic(mission)) {
       if (isNoise(draft.text)) continue;
+      // Euristica e globală: compară doar propuneri din scope-ul "global".
       const pendingSame = this.memory.proposals().some(
-        (x) => x.status === "pending" && x.text === draft.text);
+        (x) => x.scope === "global" && x.status === "pending" && x.text === draft.text);
       if (pendingSame) continue;
       const { proposal } = this.proposeMemory({
         text: draft.text, type: draft.type, anchored: draft.anchored,
+        scope: "global",
         confidence: draft.anchored ? 0.95 : 0.8,
         source: `euristică RO din misiunea ${this.missionId}`,
       });
@@ -2491,7 +2498,7 @@ export class MeowCore {
   private retriever: MemoryRetriever = {
     retrieve: async (query) => {
       // Core-ul local: caller derivat din contextul local, nu din query param.
-      let hits = this.memory.recall(query, "local", 5);
+      let hits = this.memory.recall(query, "local", 5, Date.now(), { scope: "global" });
       // Cloud: doar internal pleacă; confidential/secret rămân local (M2).
       if (this.missionProviderChain?.[0]?.kind === "cloud")
         hits = hits.filter((h) => h.tier === "internal");
@@ -2797,7 +2804,7 @@ export class MeowCore {
     // Tier: dacă recall-ul relevant conține confidential, cloud e refuzat.
     let missionText = text;
     try {
-      const hits = this.memory.recall(text, "local", 5);
+      const hits = this.memory.recall(text, "local", 5, Date.now(), { scope: "global" });
       const tier = hits.some((h) => h.tier === "confidential") ? "confidential" as const : "internal" as const;
       const sel = selectProvider(text, this.providers, { tier, budgets: this.providerBudgets });
       missionText = sel.cleanedText;

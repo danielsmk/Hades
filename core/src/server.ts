@@ -14,6 +14,7 @@ import { OperationConflictError, OperationIdError } from "./core.ts";
 import { ALL_PERMS, cookieOnlyAuth, isDevicePerm, tokenFromRequest, type Device, type DevicePerm } from "./auth.ts";
 import { DESKTOP_PWA, ICON_SVG, MANIFEST, SERVICE_WORKER, SESSION_COOKIE } from "./desktop.ts";
 import { UPDATE_APK_URL, UpdateError } from "./update.ts";
+import { isValidMemoryScope } from "./memory.ts";
 
 
 export function startServer(core: MeowCore, hostname: string, port: number) {
@@ -89,6 +90,16 @@ export function startServer(core: MeowCore, hostname: string, port: number) {
         device.scope !== "local"
           ? json({ ok: false, error: "doar device local", perms: device.perms }, 403)
           : need(perm);
+      // Scope de memorie: default global; validat înainte de orice efect.
+      // Cloud nu poate cere scope non-global (legate de device, ca caller).
+      const effectiveMemoryScope = (requested: string | undefined):
+        { scope: string } | { error: string; status: number } => {
+        const scope = requested === undefined || requested === "" ? "global" : requested;
+        if (!isValidMemoryScope(scope)) return { error: "scope invalid", status: 400 };
+        if (caller !== "local" && scope !== "global")
+          return { error: "scope non-global cere device local", status: 403 };
+        return { scope };
+      };
       // Conflict de idempotență / cheie invalidă: cod + http din eroare.
       const opFail = (err: unknown) =>
         err instanceof OperationConflictError || err instanceof OperationIdError
@@ -481,39 +492,47 @@ export function startServer(core: MeowCore, hostname: string, port: number) {
       });
       if (req.method === "GET" && url.pathname === "/memory/manifest") {
         const denied = need("read"); if (denied) return denied;
-        const records = core.memory.all().filter((r) => !r.superseded_by);
+        const sc = effectiveMemoryScope(url.searchParams.get("scope") ?? undefined);
+        if ("error" in sc) return json({ ok: false, error: sc.error }, sc.status);
+        const records = core.memory.all(sc.scope).filter((r) => !r.superseded_by);
         const namespaces = [...new Set(records.map((r) => r.type))].sort();
         return json({
           ok: true, service: "hades-memoryhub", contract_version: "1.0",
           format: "RMF-1", namespaces,
-          capabilities: ["recall", "propose", "proposals", "feedback", "as_of", "fts5"],
+          capabilities: ["recall", "propose", "proposals", "feedback", "as_of", "fts5", "scope", "forget"],
           tiers: ["internal", "confidential", "secret"],
-          caller, device: { id: device.id, name: device.name, perms: device.perms },
+          caller, scope: sc.scope,
+          device: { id: device.id, name: device.name, perms: device.perms },
           health: core.memory.health(),
           counts: {
             records: records.length,
-            proposals_pending: core.memory.proposals().filter((x) => x.status === "pending").length,
+            proposals_pending: core.memory.proposals(sc.scope).filter((x) => x.status === "pending").length,
           },
         });
       }
       if (req.method === "GET" && url.pathname === "/memory/proposals") {
         const denied = need("read"); if (denied) return denied;
+        const sc = effectiveMemoryScope(url.searchParams.get("scope") ?? undefined);
+        if ("error" in sc) return json({ ok: false, error: sc.error }, sc.status);
         return json({
-          proposals: core.memory.proposals()
+          proposals: core.memory.proposals(sc.scope)
             .filter((x) => x.status === "pending").map(sanitizeProposal),
         });
       }
       if (req.method === "GET" && url.pathname === "/memory") {
         const denied = need("read"); if (denied) return denied;
+        const sc = effectiveMemoryScope(url.searchParams.get("scope") ?? undefined);
+        if ("error" in sc) return json({ ok: false, error: sc.error }, sc.status);
         return json({
           health: core.memory.health(),
-          proposals: core.memory.proposals()
+          proposals: core.memory.proposals(sc.scope)
             .filter((x) => x.status === "pending").map(sanitizeProposal),
-          records: core.memory.all()
+          records: core.memory.all(sc.scope)
             .filter((r) => !r.superseded_by)
             .map((r) => ({
               id: r.id, type: r.type, tier: r.tier, veracity: r.veracity,
               pinned: r.pinned, anchored: r.anchored, source: r.source,
+              scope: r.scope,
               valid_at: r.valid_at, invalid_at: r.invalid_at,
               text: r.tier === "secret" ? "[tombstone secret]"
                 : r.tier === "confidential" && caller !== "local"
@@ -524,21 +543,25 @@ export function startServer(core: MeowCore, hostname: string, port: number) {
       }
       if (req.method === "GET" && url.pathname === "/memory/recall") {
         const denied = need("read"); if (denied) return denied;
+        const sc = effectiveMemoryScope(url.searchParams.get("scope") ?? undefined);
+        if ("error" in sc) return json({ ok: false, error: sc.error }, sc.status);
         const q = url.searchParams.get("q") ?? "";
         const asOf = url.searchParams.get("as_of") ?? undefined;
         const namespace = url.searchParams.get("namespace") ?? undefined;
-        const hits = core.memory.recall(q, caller, 10, Date.now(), { asOf })
+        const hits = core.memory.recall(q, caller, 10, Date.now(), { asOf, scope: sc.scope })
           .filter((h) => !namespace || h.type === namespace).slice(0, 5);
-        return json({ query: q, caller, namespace: namespace ?? null,
+        return json({ query: q, caller, scope: sc.scope, namespace: namespace ?? null,
           as_of: asOf ?? null, hits });
       }
       if (req.method === "POST" && url.pathname === "/memory/propose") {
         const denied = need("propose"); if (denied) return denied;
         const b = await body<{
           text?: string; type?: string; tier?: string; confidence?: number;
-          source?: string; anchored?: boolean; operation_id?: string;
+          source?: string; anchored?: boolean; scope?: string; operation_id?: string;
         }>();
         if (!b?.text?.trim()) return json({ error: "lipsește text" }, 400);
+        const sc = effectiveMemoryScope(b.scope);
+        if ("error" in sc) return json({ ok: false, error: sc.error }, sc.status);
         // Anchored = spus explicit de Lord: doar device cu approve îl poate cere.
         // Refuz explicit înainte de proposeMemory (zero propuneri create).
         if (b.anchored === true && !device.perms.includes("approve")) {
@@ -556,6 +579,7 @@ export function startServer(core: MeowCore, hostname: string, port: number) {
           source: `client:${device.name} (${device.id})${b.source ? " · " + String(b.source).slice(0, 80) : ""}`,
           // Anchored deja verificat: true doar cu approve (altfel 403 mai sus).
           anchored: b.anchored === true,
+          scope: sc.scope,
           operation_id: b.operation_id,
           });
         } catch (err) { return opFail(err) ?? json({ error: String(err) }, 400); }
@@ -566,6 +590,20 @@ export function startServer(core: MeowCore, hostname: string, port: number) {
             // Digestul pleacă doar spre device cu approve (app-ul lui Lord).
             ...(device.perms.includes("approve") ? { digest: r.approval.digest } : {}) },
         }, 202);
+      }
+      if (req.method === "POST" && url.pathname === "/memory/forget") {
+        const denied = need("approve"); if (denied) return denied;
+        if (caller !== "local") {
+          return json({ ok: false, error: "forget cere device local" }, 403);
+        }
+        const b = await body<{ id?: string; scope?: string }>();
+        if (!b?.id) return json({ ok: false, error: "lipsește id" }, 400);
+        const sc = effectiveMemoryScope(b.scope);
+        if ("error" in sc) return json({ ok: false, error: sc.error }, sc.status);
+        // Scope greșit = 404 identic cu lipsa: nu dezvăluim existența în alt scope.
+        return core.memory.forget(b.id, sc.scope)
+          ? json({ ok: true, id: b.id, scope: sc.scope })
+          : json({ ok: false, error: "NOT_FOUND" }, 404);
       }
       if (req.method === "POST" && url.pathname === "/memory/feedback") {
         const denied = need("propose"); if (denied) return denied;

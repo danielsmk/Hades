@@ -726,11 +726,26 @@ async function guardedGet(rawUrl: string, o: ResolvedOpts): Promise<GuardedRespo
     // Pinning activ doar pe calea reală: dnsCheck pornit și fără fetch
     // injectat. Rezoluția se face o dată, aici; transportul primește IP-ul.
     const pinned = o.dnsCheck && o.fetchFn === null;
-    const addresses = o.dnsCheck
-      ? await resolveValidatedAddresses(current.hostname, o.resolveDns)
-      : [];
+    const timeoutMsg = () => `Timeout după ${o.timeoutMs}ms la ${current.href}`;
+    let addresses: string[] = [];
+    if (o.dnsCheck) {
+      const dnsRemaining = deadline - Date.now();
+      if (dnsRemaining <= 0) throw new Error(timeoutMsg());
+      let dnsTimer = 0;
+      const dnsTimeout = new Promise<never>((_resolve, reject) => {
+        dnsTimer = setTimeout(() => reject(new Error(timeoutMsg())), dnsRemaining);
+      });
+      try {
+        addresses = await Promise.race([
+          resolveValidatedAddresses(current.hostname, o.resolveDns),
+          dnsTimeout,
+        ]);
+      } finally {
+        clearTimeout(dnsTimer);
+      }
+    }
     const remaining = deadline - Date.now();
-    if (remaining <= 0) throw new Error(`Timeout după ${o.timeoutMs}ms la ${current.href}`);
+    if (remaining <= 0) throw new Error(timeoutMsg());
 
     current.hash = "";
     const ctrl = new AbortController();
